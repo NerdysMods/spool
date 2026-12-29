@@ -15,6 +15,7 @@
 - `youtube.go` lists and downloads with yt-dlp. `ytseasons.go` numbers a show by its season playlists. `owned.go` checks your media folders for videos you already have.
 - `main.go` serves the window to this computer only.
 - `ytcache.go` remembers lists from YouTube so they open at once.
+- `release.go` looks for a new version on GitHub, downloads it and checks it.
 - `update.go` swaps in a new version saved as `Spool-source/update/Spool.new.exe`.
 - `pick_windows.go` opens the Windows folder window.
 - `web/` is the window. `winres/` holds the icon and Windows settings, already built into `rsrc_windows_amd64.syso`.
