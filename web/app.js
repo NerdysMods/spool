@@ -584,9 +584,9 @@ $("library").onclick = async () => { const p = await pickFolder("Choose your lib
 
 /* Naming styles, picked by example */
 const samples = {
-  show: { n: "The Office", y: "2005", s: "2", s00: "02", e: "1", e00: "01", s00e00: "S02E01", sxe: "2x01", t: "The Dundies", date: "2005-09-20" },
-  movie: { n: "Jurassic Park", y: "1993" },
-  music: { n: "Queen", artist: "Queen", albumartist: "Queen", album: "A Night at the Opera", y: "1975", track: "11", disc: "1", t: "Bohemian Rhapsody" },
+  show: { n: "Lantern Bay", y: "2019", s: "2", s00: "02", e: "1", e00: "01", s00e00: "S02E01", sxe: "2x01", t: "The Last Ferry", date: "2020-09-20" },
+  movie: { n: "The Paper Rocket", y: "2021" },
+  music: { n: "The Porch Owls", artist: "The Porch Owls", albumartist: "The Porch Owls", album: "Slow Rain", y: "2018", track: "11", disc: "1", t: "Paper Boats" },
 };
 const parts = {
   show: [["n", "Show name"], ["y", "Year"], ["s00e00", "S02E01"], ["sxe", "2x01"], ["s00", "Season number"], ["t", "Episode title"], ["date", "Air date"]],
@@ -603,7 +603,7 @@ const styles = {
   musicTree: ["Music/{albumartist}/{album} ({y})/{track} - {t}", "{albumartist}/{album} ({y})/{track} - {t}", "{albumartist}/{album}/{track} - {t}", "{albumartist}/{album}/{track} - {artist} - {t}"],
 };
 const kindOf = (k) => k.replace(/Fmt|Tree/, "");
-// example fills a style in the way rename.go does, for something everyone knows.
+// example fills a style in the way rename.go does, for a made-up title.
 const example = (k, style) => style.replace(/\{(\w+)\}/g, (_, x) => samples[kindOf(k)][x] || "").split(/[\\/]/)
   .map((p) => p.replace(/\(\)|\[\]/g, "").replace(/\s+/g, " ").replace(/( - )(- )+/g, " - ").replace(/^[ -]+|[ .-]+$/g, "")).filter(Boolean).join(" \\ ");
 function fillStyles(sel, k) {
