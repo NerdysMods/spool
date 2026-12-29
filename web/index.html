@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spool</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1><img src="icon.svg" alt="" width="30" height="30">Spool</h1>
+  <nav aria-label="Screens">
+    <button data-tab="rename" aria-current="page">Rename</button>
+    <button data-tab="youtube">YouTube</button>
+    <button data-tab="history">History</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+<div id="update-bar" role="status" hidden>A new version of Spool is ready. <button id="updateGo" type="button" class="main">Restart Spool</button></div>
+
+<main id="rename">
+  <div id="top">
+  <form id="addForm" class="bar">
+    <label for="path" class="hide">Folder to rename</label>
+    <input id="path" spellcheck="false" autocomplete="off" placeholder="Paste a folder, such as \\server\TV\Survivor">
+    <button type="button" id="browse">Browse</button>
+    <button class="main">Add files</button>
+    <button type="button" id="clear" hidden>Clear list</button>
+  </form>
+  <p id="scanNote" class="note" role="status"></p>
+  <div id="tools" hidden>
+    <button type="button" id="foldersBtn" class="link" aria-expanded="false" aria-controls="folders"></button>
+    <label>Episode names from <select id="source"><option value="auto">Automatic, best fit</option><option value="tvdb">TheTVDB</option><option value="tmdb">TheMovieDB</option><option value="tvmaze">TVmaze</option><option value="anidb">AniDB, anime only</option><option value="filebot">What FileBot saved in the files</option></select></label>
+    <label id="movieFrom" hidden>Movie names from <select id="movieSource"><option value="auto">Automatic, best fit</option><option value="tmdb">TheMovieDB</option><option value="omdb">OMDb</option></select></label>
+    <label>Show <select id="view"><option value="all"></option><option value="rename"></option><option value="look"></option></select></label>
+  </div>
+  </div>
+  <ul id="folders" aria-label="Folders on the list" hidden></ul>
+  <div id="list"></div>
+  <div id="empty" class="empty">
+    <p class="big">Add folders to see their new names.</p>
+    <p>Mix shows, movies and music if you like. In Browse, hold Ctrl to pick several folders at once. Spool reads the filenames, looks up each episode and shows you the result. Nothing changes until you press Rename.</p>
+  </div>
+  <footer id="foot" hidden>
+    <div class="how">
+      <div class="seg" role="radiogroup" aria-label="Where renamed files go">
+        <label><input type="radio" name="mode" value="same"><span>Keep in same folder</span></label>
+        <label><input type="radio" name="mode" value="folders"><span>Sort into library</span></label>
+      </div>
+      <button type="button" id="library" hidden></button>
+      <div id="pats"></div>
+      <label id="dirsPick" class="pat" hidden>Season folders <select id="seasonDirs"><option value="S{s00}">S07</option><option value="Season {s00}">Season 07</option><option value="Season {s}">Season 7</option><option value="">Leave as they are</option></select></label>
+    </div>
+    <button id="go" class="main large" disabled>Rename</button>
+  </footer>
+</main>
+
+<main id="youtube" hidden>
+  <section id="ytTerms" class="setup" hidden>
+    <h2>Before you download from YouTube</h2>
+    <p>Only download videos you made, or that you have permission to download. YouTube's terms don't allow downloading other videos, and the people who made them have rights too. What you download is up to you, and so is following the law where you live.</p>
+    <p>Spool isn't connected to YouTube or Google.</p>
+    <button id="ytAgree" class="main">I understand</button>
+  </section>
+  <section id="setup" class="setup" hidden>
+    <h2>Set up YouTube downloads</h2>
+    <p>Spool uses three free tools: yt-dlp, Deno and FFmpeg. It gets them from their official GitHub pages and checks each one before using it. The download is about 280 MB, and you only do this once.</p>
+    <button id="setupGo" class="main">Download the tools</button>
+    <p id="setupNote" class="note" role="status"></p>
+  </section>
+  <div id="ytMain">
+    <form id="ytForm" class="bar">
+      <label for="link" class="hide">YouTube link</label>
+      <div class="combo">
+        <input id="link" role="combobox" aria-expanded="false" aria-controls="names" aria-autocomplete="list" spellcheck="false" autocomplete="off" placeholder="Type a channel name, or paste a channel, playlist or video link">
+        <ul id="names" role="listbox" aria-label="Matching channels" hidden></ul>
+      </div>
+      <select id="limit" aria-label="How many loose videos to list">
+        <option value="10">Newest 10</option><option value="30" selected>Newest 30</option><option value="100">Newest 100</option><option value="0">All videos</option>
+      </select>
+      <button class="main">Find videos</button>
+    </form>
+    <div class="save">
+      <span>Save to</span><button type="button" id="ytFolder"></button>
+      <label>Quality <select id="ytQuality"><option value="2160">4K</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="audio">Audio only</option></select></label>
+      <label><input type="checkbox" id="ytThumb"> Thumbnail</label>
+      <label><input type="checkbox" id="ytSubs"> English subtitles</label>
+      <span class="pause"><label><input type="checkbox" id="ytPause"> Wait</label> <input id="ytPauseSecs" type="number" min="1" max="3600" aria-label="Seconds to wait between videos"> <label for="ytPause">seconds between videos</label></span>
+    </div>
+    <p id="ytNote" class="note" role="status"></p>
+    <div class="cols">
+      <section id="found"></section>
+      <aside>
+        <section><div class="head"><h2>Shows you follow</h2><button id="check" type="button">Check for new</button></div><div id="follows"></div></section>
+        <section><div class="head"><h2>Downloads</h2><button id="again" type="button" hidden>Try all again</button><button id="stop" type="button" hidden>Stop all</button></div><div id="jobs"></div></section>
+      </aside>
+    </div>
+  </div>
+</main>
+
+<main id="history" hidden><h2>History</h2><div id="batches"></div></main>
+
+<main id="settings" hidden>
+  <h2>Settings</h2>
+  <fieldset><legend>Your media folders</legend>
+    <p>Spool looks here to see which YouTube videos you already have. It only reads these folders.</p>
+    <ul id="media"></ul>
+    <form id="mediaForm" class="bar"><input id="mediaPath" aria-label="Media folder to add" spellcheck="false" autocomplete="off" placeholder="Paste a folder, such as \\server\TV"><button>Add</button><button type="button" id="mediaAdd">Browse</button></form>
+  </fieldset>
+  <fieldset><legend>Duplicates folder</legend>
+    <p>When you have two copies of an episode, the one you don't keep goes here. Spool never deletes it. Pick a folder outside your Plex libraries, on the same drive as your shows so moves are instant.</p>
+    <form id="dupesForm" class="bar"><input id="dupesPath" aria-label="Duplicates folder" spellcheck="false" autocomplete="off" placeholder="Not set. Spool asks the first time it needs one"><button>Save</button><button type="button" id="dupesPick">Browse</button></form>
+    <p id="dupesNote" class="note" role="status"></p>
+  </fieldset>
+  <form id="setForm">
+    <fieldset><legend>Names</legend>
+      <label>Shows, same folder <select data-name="showFmt"></select></label>
+      <label>Shows, library <select data-name="showTree"></select></label>
+      <label>Movies, same folder <select data-name="movieFmt"></select></label>
+      <label>Movies, library <select data-name="movieTree"></select></label>
+      <label>Music, same folder <select data-name="musicFmt"></select></label>
+      <label>Music, library <select data-name="musicTree"></select></label>
+      <p class="note">Pick the one that looks right. A new choice is saved straight away.</p>
+    </fieldset>
+    <fieldset><legend>Name sources</legend>
+      <p class="note">All optional. Shows work without any of these, using TVmaze. Each key is your own: sign up on the site, then paste it here. Keys stay on this computer.</p>
+      <label>TheTVDB key <input name="tvdbKey" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">Shows. Free for small projects. <a href="https://thetvdb.com/api-information/signup" target="_blank" rel="noreferrer">Get a TheTVDB key</a></p>
+      <label>TheTVDB PIN <input name="tvdbPin" type="password" autocomplete="off" placeholder="Only if your key came with one"></label>
+      <label>TheMovieDB key <input name="tmdbKey" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">Movies and shows. Free for personal use. <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">Get a TheMovieDB key</a></p>
+      <label>OMDb key <input name="omdbKey" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">Movies TheMovieDB doesn't have. Free for personal use, and sent to you by email. <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noreferrer">Get an OMDb key</a></p>
+      <label>AcoustID app key <input name="acoustidKey" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">Names songs by listening to them. Also needs the tools from the YouTube tab. <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer">Get an AcoustID app key</a></p>
+      <label>AcoustID user key <input name="acoustidUser" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note">AcoustID asks for this one too from January 1, 2027. <a href="https://acoustid.org/api-key" target="_blank" rel="noreferrer">Get an AcoustID user key</a></p>
+      <label>AniDB client name <input name="anidbClient" type="text" autocomplete="off" spellcheck="false"></label>
+      <p class="note">Anime. You make this name up when you register: add a project, then an HTTP client in it with version 1. All lowercase. <a href="https://anidb.net/software/add" target="_blank" rel="noreferrer">Register with AniDB</a></p>
+    </fieldset>
+    <button class="main">Save settings</button> <span id="setNote" class="note" role="status"></span>
+  </form>
+  <fieldset><legend>YouTube tools</legend>
+    <p>If YouTube downloads stop working, updating the downloader usually fixes it.</p>
+    <button id="update" type="button">Update downloader</button> <span id="updNote" class="note" role="status"></span>
+  </fieldset>
+  <p class="note credits">Episode data comes from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>, licensed CC BY-SA 4.0, and from <a href="https://thetvdb.com" target="_blank" rel="noreferrer">TheTVDB</a>. Anime data comes from <a href="https://anidb.net" target="_blank" rel="noreferrer">AniDB</a>, song matches from <a href="https://acoustid.org" target="_blank" rel="noreferrer">AcoustID</a>, and some movie data from <a href="https://www.omdbapi.com" target="_blank" rel="noreferrer">OMDb</a>. Movie and episode data comes from <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB. <span id="ver"></span></p>
+</main>
+
+<dialog id="picker" aria-labelledby="pickTitle">
+  <form method="dialog" id="pickForm">
+    <h2 id="pickTitle">Choose a folder</h2>
+    <div class="bar"><input id="pickPath" aria-label="Folder path" spellcheck="false" autocomplete="off"><button type="button" id="pickOpen">Open</button></div>
+    <div id="drives"></div>
+    <p id="pickNote" class="note" role="status"></p>
+    <ul id="dirs"></ul>
+    <div class="end"><button type="button" id="pickCancel">Cancel</button><button type="button" id="pickUse" class="main">Use this folder</button></div>
+  </form>
+</dialog>
+<dialog id="dupesAsk" aria-labelledby="dupesTitle">
+  <form method="dialog">
+    <h2 id="dupesTitle">Where should duplicates go?</h2>
+    <p id="dupesWhy"></p>
+    <p id="dupesWhere"></p>
+    <p>You can change this later in Settings.</p>
+    <div class="end"><button type="button" id="dupesNo">Cancel</button><button type="button" id="dupesOther">Choose a folder</button><button type="button" id="dupesYes" class="main">Use this folder</button></div>
+  </form>
+</dialog>
+<dialog id="own" aria-labelledby="ownTitle">
+  <form id="ownForm">
+    <h2 id="ownTitle">Make your own</h2>
+    <p id="ownHelp">Click the parts you want, in order. Type anything else between them, such as a dash or a space.</p>
+    <div id="ownParts"></div>
+    <label class="own">Your naming <input id="ownText" spellcheck="false" autocomplete="off"></label>
+    <p>Names will look like this:</p>
+    <p id="ownLook" role="status"></p>
+    <div class="end"><button type="button" id="ownCancel">Cancel</button><button class="main" id="ownSave">Use this naming</button></div>
+  </form>
+</dialog>
+<dialog id="work" aria-labelledby="workText">
+  <h2 id="workText"></h2>
+  <progress id="workBar"></progress>
+  <p class="note">Keep Spool open until this finishes.</p>
+</dialog>
+<dialog id="sure" aria-labelledby="sureText">
+  <form method="dialog">
+    <h2 id="sureText"></h2>
+    <p>Those titles don't fit the episode list, which usually means it's the wrong list for this show. Renaming would replace them.</p>
+    <div class="end"><button id="sureAll" value="yes"></button><button class="main" value="" autofocus>Go back</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
