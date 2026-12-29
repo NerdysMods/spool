@@ -14,6 +14,32 @@ Spool is new, so try it on a few files first. You can undo a rename from the His
 - Compares two copies of an episode, keeps the better one, and moves the other to a folder you choose. It doesn't delete videos or replace existing files.
 - Downloads YouTube videos you have the right to download, and numbers them for Plex.
 
+## See it in action
+
+### Keeps the better copy
+
+When you have an episode twice, Spool checks the picture, length and sound. It keeps the better one and tells you why. You can always pick the other.
+
+![Two copies of an episode compared, with the 1080p one kept over a bigger 720p file](docs/duplicates.png)
+
+### Sorts movies into their own folders
+
+![Four messy movie file names turned into tidy names, each in its own folder](docs/movies.png)
+
+### Undoes any rename
+
+Every rename is saved in History, so you can put files back later.
+
+![The History tab with one rename ticked and ready to undo](docs/history.png)
+
+### Numbers YouTube shows by season
+
+Turn a channel's playlists into seasons that Plex can read. Only download videos you made or have permission to download.
+
+![A channel's Season 1 playlist with each video given an episode number](docs/youtube.png)
+
+The shows, movies and channel in these pictures are made up.
+
 ## Get started
 
 1. Download `Spool.zip` from the [Releases page](https://github.com/NerdysMods/spool/releases), unzip it, and put `Spool.exe` in its own folder.
