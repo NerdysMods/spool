@@ -4,7 +4,7 @@ A free Windows app that renames TV shows, movies and music so Plex can read them
 
 ![Spool showing new names for a season of a show](docs/spool.png)
 
-Spool is an early version. Try it on a few files first. You can undo any rename from the History tab.
+Spool is new, so try it on a few files first. You can undo a rename from the History tab.
 
 ## What it does
 
@@ -16,8 +16,8 @@ Spool is an early version. Try it on a few files first. You can undo any rename 
 
 ## Get started
 
-1. Download `Spool.exe` from the Releases page and put it in its own folder.
-2. Open it. There's nothing to install. Windows may warn you that the publisher is unknown, because the app isn't signed.
+1. Download `Spool.zip` from the [Releases page](https://github.com/NerdysMods/spool/releases), unzip it, and put `Spool.exe` in its own folder.
+2. Open `Spool.exe`. There's nothing to install. Windows may warn you that the publisher is unknown, because the app isn't signed.
 3. Paste or browse to a folder of videos, check the new names, and click **Rename**.
 
 It opens in its own window using Edge or Chrome.
