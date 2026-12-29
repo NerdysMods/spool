@@ -1,0 +1,11 @@
+# builds
+*.exe
+*.zip
+/spool
+# never commit keys, settings or history
+settings.json
+running.json
+history/
+tools/
+cache/
+.env
