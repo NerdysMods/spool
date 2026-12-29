@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "0.9.19"
+const version = "0.9.20"
 
 //go:embed web
 var webFS embed.FS

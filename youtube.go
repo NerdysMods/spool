@@ -952,7 +952,7 @@ func guideFor(ctx context.Context, show string, vids []Video) Guide {
 		}
 		tried := 0
 		for _, c := range list {
-			// Creators write "SolarBalls" or "Solar Balls", so spaces don't count.
+			// Creators write "OrbitPals" or "Orbit Pals", so spaces don't count.
 			if tried == 2 || !(c.known || norm(c.Name) == norm(show) || isClose(show, c)) {
 				continue
 			}
@@ -972,7 +972,7 @@ func guideFor(ctx context.Context, show string, vids []Video) Guide {
 
 func byTitle(show string, vids []Video, eps []Episode) map[string][2]int {
 	name := strings.ReplaceAll(words(show), " ", "")
-	short := func(s string) string { // "Title | SolarBalls" is just "Title", however the name is spaced
+	short := func(s string) string { // "Title | OrbitPals" is just "Title", however the name is spaced
 		f := strings.Fields(words(s))
 		for i := range f {
 			for j, run := i, ""; j < len(f) && len(run) < len(name); j++ {

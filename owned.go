@@ -19,7 +19,7 @@ type Owned struct {
 
 var reExtra = regexp.MustCompile(`\s*(\{[^}]*\}|\[[^\]]*\])`)
 
-// sameShow compares a folder name such as "SolarBalls (2022) {tvdb-420}" with a show's name.
+// sameShow compares a folder name such as "OrbitPals (2022) {tvdb-420}" with a show's name.
 func sameShow(folder, show string) bool {
 	n, _ := nameYear(reExtra.ReplaceAllString(folder, ""))
 	a, b := norm(n), norm(show)
@@ -27,7 +27,7 @@ func sameShow(folder, show string) bool {
 }
 
 // showFolders finds the show inside the media folders, up to two levels down,
-// so both "TV/SolarBalls" and "Media/TV/SolarBalls" work.
+// so both "TV/OrbitPals" and "Media/TV/OrbitPals" work.
 func showFolders(roots []string, show string) (out, failed []string) {
 	seen := map[string]bool{}
 	add := func(p string) {

@@ -30,7 +30,7 @@ type seasonList struct {
 	eps []Episode
 }
 
-// cleanTitle turns "The Lost Comet | SolarBalls #space" into "The Lost Comet".
+// cleanTitle turns "The Lost Comet | OrbitPals #space" into "The Lost Comet".
 func cleanTitle(show, s string) string {
 	s = strings.TrimSpace(reTag.ReplaceAllString(s, ""))
 	for _, sep := range []string{" | ", " ｜ ", " // "} {

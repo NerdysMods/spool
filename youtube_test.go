@@ -10,10 +10,10 @@ import (
 
 func TestChannelLinks(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://www.youtube.com/@SolarBalls/playlists": "https://www.youtube.com/@SolarBalls/videos",
-		"https://www.youtube.com/@SolarBalls/featured":  "https://www.youtube.com/@SolarBalls/videos",
-		"https://www.youtube.com/@SolarBalls/shorts":    "https://www.youtube.com/@SolarBalls/shorts",
-		"https://www.youtube.com/playlist?list=PL1":     "https://www.youtube.com/playlist?list=PL1",
+		"https://www.youtube.com/@OrbitPals/playlists": "https://www.youtube.com/@OrbitPals/videos",
+		"https://www.youtube.com/@OrbitPals/featured":  "https://www.youtube.com/@OrbitPals/videos",
+		"https://www.youtube.com/@OrbitPals/shorts":    "https://www.youtube.com/@OrbitPals/shorts",
+		"https://www.youtube.com/playlist?list=PL1":    "https://www.youtube.com/playlist?list=PL1",
 	} {
 		if got, _ := cleanYT(in); got != want {
 			t.Errorf("%s -> %s", in, got)
@@ -22,14 +22,14 @@ func TestChannelLinks(t *testing.T) {
 }
 
 func TestPlaylistsTab(t *testing.T) {
-	l, name := parsePlaylists([]byte(`{"_type":"playlist","channel":"SolarBalls","entries":[
+	l, name := parsePlaylists([]byte(`{"_type":"playlist","channel":"OrbitPals","entries":[
 	{"_type":"url","ie_key":"YoutubeTab","id":"PLa","title":"Season 1","url":"https://www.youtube.com/playlist?list=PLa"},
 	{"_type":"url","id":"x","title":"Not a list","url":"https://www.youtube.com/watch?v=x"}]}`))
-	if len(l) != 1 || l[0].ID != "PLa" || l[0].Title != "Season 1" || name != "SolarBalls" {
+	if len(l) != 1 || l[0].ID != "PLa" || l[0].Title != "Season 1" || name != "OrbitPals" {
 		t.Error(l, name)
 	}
 	dataDir, cfg = t.TempDir(), defaults()
-	v, err := parseListing([]byte(`{"_type":"playlist","title":"Season 1","channel":"SolarBalls","entries":[{"id":"aaaaaaaaaaa","title":"One"},{"id":"bbbbbbbbbbb","title":"[Private video]"},{"id":"ccccccccccc","title":"Two"}]}`), "u")
+	v, err := parseListing([]byte(`{"_type":"playlist","title":"Season 1","channel":"OrbitPals","entries":[{"id":"aaaaaaaaaaa","title":"One"},{"id":"bbbbbbbbbbb","title":"[Private video]"},{"id":"ccccccccccc","title":"Two"}]}`), "u")
 	if err != nil || len(v.Videos) != 2 {
 		t.Error(v, err)
 	}
@@ -37,9 +37,9 @@ func TestPlaylistsTab(t *testing.T) {
 
 func TestByTitle(t *testing.T) {
 	eps := []Episode{{2026, 2, "What If All Planets Shared ONE Orbit? - Part 3", ""}, {2026, 3, "Rogue Planet Army - Part 1", ""}, {2026, 4, "Rogue Planet Army - Part 2", ""}, {2026, 10, "The Planets Against The Sun", ""}}
-	vids := []Video{{ID: "a", Title: "Rogue Planet Army - Part 2 | SolarBalls"}, {ID: "b", Title: "What If All Planets Shared ONE Orbit - Part 3"}, {ID: "c", Title: "Rogue Planet Army - Part 9"},
+	vids := []Video{{ID: "a", Title: "Rogue Planet Army - Part 2 | OrbitPals"}, {ID: "b", Title: "What If All Planets Shared ONE Orbit - Part 3"}, {ID: "c", Title: "Rogue Planet Army - Part 9"},
 		{ID: "d", Title: "The Planets Against the Sun!"}, {ID: "e", Title: "Merch announcement"}}
-	got := byTitle("SolarBalls", vids, eps)
+	got := byTitle("OrbitPals", vids, eps)
 	if len(got) != 3 || got["a"] != [2]int{2026, 4} || got["b"] != [2]int{2026, 2} || got["d"] != [2]int{2026, 10} {
 		t.Error(got)
 	}
@@ -56,26 +56,26 @@ func TestOwned(t *testing.T) {
 	dataDir, cfg = t.TempDir(), defaults()
 	tv := filepath.Join(root, "Plex", "tv shows")
 	for _, f := range []string{
-		"SolarBalls (2022) {tvdb-420}/Season 2026/SolarBalls - S2026E04 - Rogue Planet Army - Part 2.mkv",
-		"SolarBalls (2022) {tvdb-420}/Season 2026/SolarBalls - S2026E04 - Rogue Planet Army - Part 2.en.srt",
-		"SolarBalls (2022) {tvdb-420}/Season 2026/SolarBalls - S2026E12.mkv",
-		"SolarBalls (2022) {tvdb-420}/Season 2022/SolarBalls - S2022E0601 - Space Is Normal [idAAAAAAAAA].mp4",
+		"OrbitPals (2022) {tvdb-420}/Season 2026/OrbitPals - S2026E04 - Rogue Planet Army - Part 2.mkv",
+		"OrbitPals (2022) {tvdb-420}/Season 2026/OrbitPals - S2026E04 - Rogue Planet Army - Part 2.en.srt",
+		"OrbitPals (2022) {tvdb-420}/Season 2026/OrbitPals - S2026E12.mkv",
+		"OrbitPals (2022) {tvdb-420}/Season 2022/OrbitPals - S2022E0601 - Space Is Normal [idAAAAAAAAA].mp4",
 		"Solar Opposites/Season 1/Solar Opposites - S01E01 - The Big Bang.mkv",
 		"Cops/s01/Cops - S01E01 - Pilot.mkv",
 	} {
 		write(t, filepath.Join(tv, filepath.FromSlash(f)), "x")
 	}
-	vids := []Video{{ID: "one", Title: "Rogue Planet Army – Part 2 | SolarBalls"}, {ID: "two", Title: "Rogue Planet Army - Part 3"}, {ID: "idAAAAAAAAA", Title: "Renamed since"},
+	vids := []Video{{ID: "one", Title: "Rogue Planet Army – Part 2 | OrbitPals"}, {ID: "two", Title: "Rogue Planet Army - Part 3"}, {ID: "idAAAAAAAAA", Title: "Renamed since"},
 		{ID: "num", Title: "The Mission to the Sun - Part 2", Season: 2026, Ep: 12}, {ID: "bb", Title: "The Big Bang"}}
 	for _, r := range []string{tv, filepath.Join(root, "Plex")} { // the TV folder itself, or the one above it
 		cfg.MediaFolders = []string{r}
-		o := owned("Solar Balls", vids)
+		o := owned("Orbit Pals", vids)
 		if len(o.Folders) != 1 || o.Files != 3 || len(o.Found) != 3 || o.Found["one"] == "" || o.Found["idAAAAAAAAA"] == "" || o.Found["num"] == "" || o.Numbers["one"] != [2]int{2026, 4} {
 			t.Errorf("%s: %+v", r, o)
 		}
 	}
 	cfg.MediaFolders = []string{filepath.Join(root, "gone")}
-	if o := owned("SolarBalls", vids); len(o.Failed) != 1 || len(o.Found) != 0 {
+	if o := owned("OrbitPals", vids); len(o.Failed) != 1 || len(o.Found) != 0 {
 		t.Errorf("%+v", o)
 	}
 }
@@ -132,14 +132,14 @@ func TestStopsWhenAskedTo(t *testing.T) {
 }
 
 func TestChannelSearch(t *testing.T) {
-	got := parseChannels([]byte(`{"entries":[{"id":"UC1","title":"SolarBalls","url":"https://www.youtube.com/channel/UC1","channel_is_verified":true},{"id":"v","title":"A video","url":"https://www.youtube.com/watch?v=v"},{"id":"UC2","channel":"Solar Fans","url":"https://www.youtube.com/@solarfans"}]}`))
-	if len(got) != 2 || got[0].Title != "SolarBalls" || got[0].URL != "https://www.youtube.com/channel/UC1/videos" || got[1].Title != "Solar Fans" || !got[0].Verified || got[1].Verified {
+	got := parseChannels([]byte(`{"entries":[{"id":"UC1","title":"OrbitPals","url":"https://www.youtube.com/channel/UC1","channel_is_verified":true},{"id":"v","title":"A video","url":"https://www.youtube.com/watch?v=v"},{"id":"UC2","channel":"Solar Fans","url":"https://www.youtube.com/@solarfans"}]}`))
+	if len(got) != 2 || got[0].Title != "OrbitPals" || got[0].URL != "https://www.youtube.com/channel/UC1/videos" || got[1].Title != "Solar Fans" || !got[0].Verified || got[1].Verified {
 		t.Error(got)
 	}
 }
 
 func TestIsName(t *testing.T) {
-	for s, want := range map[string]bool{"Mr.beast": true, "MrBeast": true, "solar balls": true, "@MrBeast": false, "youtube.com/@a": false, "https://youtu.be/x": false, "": false} {
+	for s, want := range map[string]bool{"Mr.beast": true, "MrBeast": true, "orbit pals": true, "@MrBeast": false, "youtube.com/@a": false, "https://youtu.be/x": false, "": false} {
 		if isName(s) != want {
 			t.Error(s)
 		}
