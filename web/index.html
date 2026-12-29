@@ -18,6 +18,7 @@
   </nav>
 </header>
 <div id="update-bar" role="status" hidden>A new version of Spool is ready. <button id="updateGo" type="button" class="main">Restart Spool</button></div>
+<div id="release-bar" hidden><span id="releaseText" role="status"></span> <button id="releaseGet" type="button" class="main">Update</button> <button id="releaseNews" type="button">What's new</button> <button id="releaseLater" type="button">Not now</button></div>
 
 <main id="rename">
   <div id="top">
@@ -145,6 +146,11 @@
     <p>If YouTube downloads stop working, updating the downloader usually fixes it.</p>
     <button id="update" type="button">Update downloader</button> <span id="updNote" class="note" role="status"></span>
   </fieldset>
+  <fieldset><legend>Spool updates</legend>
+    <label class="check"><input id="updates" type="checkbox"> Look for new versions when Spool is open</label>
+    <p>Spool asks its GitHub page when it opens, then once a day. It doesn't send anything about you or your files.</p>
+    <button id="checkNow" type="button">Check now</button> <span id="checkNote" class="note" role="status"></span>
+  </fieldset>
   <p class="note credits">Episode data comes from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>, licensed CC BY-SA 4.0, and from <a href="https://thetvdb.com" target="_blank" rel="noreferrer">TheTVDB</a>. Anime data comes from <a href="https://anidb.net" target="_blank" rel="noreferrer">AniDB</a>, song matches from <a href="https://acoustid.org" target="_blank" rel="noreferrer">AcoustID</a>, and some movie data from <a href="https://www.omdbapi.com" target="_blank" rel="noreferrer">OMDb</a>. Movie and episode data comes from <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB. <span id="ver"></span></p>
 </main>
 
@@ -165,6 +171,13 @@
     <p id="dupesWhere"></p>
     <p>You can change this later in Settings.</p>
     <div class="end"><button type="button" id="dupesNo">Cancel</button><button type="button" id="dupesOther">Choose a folder</button><button type="button" id="dupesYes" class="main">Use this folder</button></div>
+  </form>
+</dialog>
+<dialog id="news" aria-labelledby="newsTitle">
+  <form method="dialog">
+    <h2 id="newsTitle"></h2>
+    <div id="newsText"></div>
+    <div class="end"><button class="main">Close</button></div>
   </form>
 </dialog>
 <dialog id="own" aria-labelledby="ownTitle">

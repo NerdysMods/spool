@@ -180,7 +180,7 @@ h3{font:600 17px/1.3 var(--sign);margin:0}
 .plhead.one{grid-template-columns:1fr auto}
 .ownline .warn{margin:0}
 
-#update-bar{display:flex;gap:16px;align-items:center;padding:10px 24px;background:var(--raise);border-bottom:1px solid var(--line)}
+#update-bar,#release-bar{display:flex;gap:16px;align-items:center;padding:10px 24px;background:var(--raise);border-bottom:1px solid var(--line)}
 
 .combo{position:relative;flex:1;display:flex}
 .combo input{flex:1}
@@ -209,3 +209,8 @@ fieldset select[data-name]{min-width:0;width:100%}
 .pair .good{color:var(--mint)}
 .pair .acts{display:flex;gap:18px}
 #dupesWhere{padding:10px 12px;background:var(--deep);border-radius:4px;font-weight:600;overflow-wrap:anywhere}
+#releaseText.bad{overflow-wrap:anywhere}
+#newsText{max-height:50vh;overflow:auto;display:grid;gap:8px}
+#newsText p{margin:0}
+#newsText .dot{display:list-item;margin-left:20px}
+#settings .check{display:flex;gap:10px;align-items:center;width:auto}

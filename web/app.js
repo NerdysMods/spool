@@ -1103,20 +1103,54 @@ function drawState() {
   $("ytFolder").textContent = S.ytFolder || "Choose a folder";
   $("ytQuality").value = S.ytQuality; $("ytThumb").checked = S.ytThumb; $("ytSubs").checked = S.ytSubs;
   $("ytPause").checked = S.ytPause; $("ytPauseSecs").value = S.ytPauseSecs; $("ytPauseSecs").disabled = !S.ytPause;
-  $("ver").textContent = "Spool " + S.version + ".";
+  $("updates").checked = S.updates; drawRelease();
+  $("ver").textContent = "Spool " + short(S.version) + ".";
 }
 async function refresh() { S = await call("state"); jobs = new Map(S.jobs.map((j) => [j.id, j])); drawState(); drawJobs(); }
 
-$("updateGo").onclick = () => busy($("updateGo"), async () => {
-  try { await call("update"); ev.close(); document.body.replaceChildren(el("div", { className: "empty" }, el("p", { className: "big" }, "Spool has updated."), el("p", {}, "The new version is opening in its own window. You can close this one."))); window.close(); }
-  catch (e) { toast(e.message); }
+// New versions from GitHub
+const short = (v) => v.replace(/^(\d+\.\d+)\.0$/, "$1");
+let later = "", getting = false;
+function drawRelease() {
+  const r = S.newest;
+  if (getting) return;
+  $("release-bar").hidden = !r || r.version === later || !$("update-bar").hidden;
+  if (r) { $("releaseText").textContent = `Spool ${short(r.version)} is out.`; $("releaseText").classList.remove("bad"); }
+}
+$("releaseLater").onclick = () => { later = S.newest.version; drawRelease(); };
+$("releaseNews").onclick = () => {
+  $("newsTitle").textContent = "What's new in Spool " + short(S.newest.version);
+  // The notes are shown as plain text, a line at a time, without their Markdown marks.
+  $("newsText").replaceChildren(...S.newest.notes.split(/\r?\n/).filter((l) => l.trim()).map((l) => el("p", { className: /^\s*[-*] /.test(l) ? "dot" : "" }, l.replace(/^\s*(#+|[-*]) /, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, ""))));
+  $("news").showModal();
+};
+$("releaseGet").onclick = async () => {
+  getting = true; $("releaseText").classList.remove("bad");
+  for (const b of ["releaseGet", "releaseNews", "releaseLater"]) $(b).disabled = true;
+  $("releaseText").textContent = "Downloading the update…";
+  try { await call("getupdate"); await restart(); }
+  catch (e) { $("releaseText").textContent = e.message; $("releaseText").classList.add("bad"); }
+  getting = false;
+  for (const b of ["releaseGet", "releaseNews", "releaseLater"]) $(b).disabled = false;
+};
+$("updates").onchange = (e) => save({ updates: e.target.checked });
+$("checkNow").onclick = () => busy($("checkNow"), async () => {
+  note("checkNote", "Checking…");
+  try { const r = await call("checkupdate"); S.newest = r; later = ""; drawRelease(); note("checkNote", r ? `Spool ${short(r.version)} is out. Click Update at the top.` : `You have the newest version, Spool ${short(S.version)}.`); }
+  catch (e) { note("checkNote", e.message, true); }
 });
+async function restart() {
+  await call("update"); ev.close(); document.body.replaceChildren(el("div", { className: "empty" }, el("p", { className: "big" }, "Spool has updated."), el("p", {}, "The new version is opening in its own window. You can close this one."))); window.close();
+}
+$("updateGo").onclick = () => busy($("updateGo"), async () => { try { await restart(); } catch (e) { toast(e.message); } });
 
 const ev = new EventSource("/api/events?t=" + encodeURIComponent(key));
 ev.onmessage = (m) => {
   const { kind, data } = JSON.parse(m.data);
   if (kind === "rename" && doing) moveBar(data.done, data.total);
-  if (kind === "update") $("update-bar").hidden = false;
+  if (kind === "update" && !getting) { $("update-bar").hidden = false; drawRelease(); }
+  if (kind === "release") { S.newest = data; drawRelease(); }
+  if (kind === "getting" && getting) $("releaseText").textContent = `Downloading the update… ${data}%`;
   if (kind === "setup") note($("setup").hidden ? "updNote" : "setupNote", `${data.label}: ${data.pct}% (${data.step} of ${data.of})`);
   if (kind === "job") { jobs.set(data.id, data); drawJobs(); if (data.state === "done" && listing) { const l = [...listing.videos, ...listing.playlists.flatMap((p) => p.videos || [])].filter((x) => x.id === data.id); if (l.length) { l.forEach((v) => (v.have = true)); drawFound(); } } }
 };
