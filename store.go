@@ -61,6 +61,7 @@ type Settings struct {
 	YTThumb      bool              `json:"ytThumb"`
 	YTSubs       bool              `json:"ytSubs"`
 	YTOK         bool              `json:"ytOK"`    // has read the note on what may be downloaded
+	Updates      bool              `json:"updates"` // look for new versions on GitHub
 	YTPause      bool              `json:"ytPause"` // wait between downloads
 	YTPauseSecs  int               `json:"ytPauseSecs"`
 	Channels     []Channel         `json:"channels"`
@@ -81,7 +82,7 @@ func defaults() Settings {
 		MovieSource: "auto", AniDBVersion: "1",
 		MusicFmt: "{track} - {artist} - {t}", MusicTree: "Music/{albumartist}/{album} ({y})/{track} - {t}",
 		MovieTree: "{n} ({y})/{n} ({y})",
-		YTQuality: "1080", YTThumb: true, YTPause: true, YTPauseSecs: 7,
+		YTQuality: "1080", YTThumb: true, YTPause: true, YTPauseSecs: 7, Updates: true,
 		Channels: []Channel{}, Downloaded: []string{}, MediaFolders: []string{}, ShowLinks: map[string]string{},
 	}
 }

@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 
 //go:embed web
 var webFS embed.FS
@@ -70,7 +70,7 @@ func public(s Settings) map[string]any {
 	for _, c := range s.Channels {
 		chans = append(chans, map[string]any{"name": c.Name, "url": c.URL, "added": c.Added, "season": c.Season, "verified": c.Verified})
 	}
-	return map[string]any{"version": version, "lastFolder": s.LastFolder, "mode": s.Mode, "library": s.Library, "showFmt": s.ShowFmt, "showTree": s.ShowTree, "seasonDirs": s.SeasonDirs, "view": s.View,
+	return map[string]any{"version": version, "updates": s.Updates, "newest": newestNow(), "lastFolder": s.LastFolder, "mode": s.Mode, "library": s.Library, "showFmt": s.ShowFmt, "showTree": s.ShowTree, "seasonDirs": s.SeasonDirs, "view": s.View,
 		"movieFmt": s.MovieFmt, "movieTree": s.MovieTree, "hasTmdb": s.TMDBKey != "", "mediaFolders": s.MediaFolders, "dupes": s.Dupes, "hasTvdb": s.TVDBKey != "", "hasOmdb": s.OMDbKey != "", "hasAcoustid": s.AcoustID != "", "hasAnidb": s.AniDBClient != "", "hasAcoustidUser": s.AcoustIDUser != "", "hasTvdbPin": s.TVDBPin != "",
 		"musicFmt": s.MusicFmt, "musicTree": s.MusicTree, "movieSource": s.MovieSource, "source": s.ShowSource, "sources": sources(), "ytFolder": s.YTFolder, "ytQuality": s.YTQuality,
 		"ytOK": s.YTOK, "ytThumb": s.YTThumb, "ytSubs": s.YTSubs, "ytPause": s.YTPause, "ytPauseSecs": s.YTPauseSecs, "channels": chans, "tools": toolsReady(), "jobs": jobList()}
@@ -159,6 +159,8 @@ var routes = map[string]api{
 	"saved": on(func(_ context.Context, q struct{ Paths []string }) (any, error) {
 		return savedInfo(q.Paths, progress()), nil
 	}),
+	"checkupdate": on(func(ctx context.Context, _ none) (any, error) { return checkRelease(ctx) }),
+	"getupdate":   on(func(_ context.Context, _ none) (any, error) { return nil, getRelease(context.Background()) }),
 	"update": on(func(_ context.Context, _ none) (any, error) {
 		if busy() {
 			return nil, errors.New("Downloads are still running. Update when they finish.")
@@ -474,7 +476,7 @@ func main() {
 			} else if v != "" {
 				running(u, "quit")
 				time.Sleep(600 * time.Millisecond)
-				if running(u, "state") == v && v >= "0.5" { // busy with a rename or download
+				if running(u, "state") == v && newer(v, "0.4") { // busy with a rename or download
 					openWindow(u)
 					return
 				}
@@ -494,6 +496,7 @@ func main() {
 	writeJSON(runFile, u)
 	go http.Serve(ln, handler(addr))
 	go watchUpdates()
+	go watchReleases()
 	go warmTools()
 	fmt.Println(u)
 	openWindow(u)

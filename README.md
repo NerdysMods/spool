@@ -22,6 +22,8 @@ Spool is new, so try it on a few files first. You can undo a rename from the His
 
 It opens in its own window using Edge or Chrome.
 
+When a new version is out, Spool shows a bar at the top. Click **Update** and it downloads the new version from this page, checks it, and restarts. It looks when it opens and then once a day, and you can turn that off in Settings.
+
 ## Get your own keys
 
 TV shows work without any keys, using TVmaze. For more sources, sign up with the sites you want and paste each key under **Settings > Name sources**. Spool doesn't come with any keys. Yours stay on your computer and are only sent to the site they belong to.
