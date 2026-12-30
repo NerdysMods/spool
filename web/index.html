@@ -50,16 +50,12 @@
     <p>Mix shows, movies and music if you like. In Browse, hold Ctrl to pick several folders at once. Spool reads the filenames, looks up each episode and shows you the result. Nothing changes until you press Rename.</p>
   </div>
   <footer id="foot" hidden>
-    <div class="how">
-      <div class="seg" role="radiogroup" aria-label="Where renamed files go">
-        <label><input type="radio" name="mode" value="same"><span>Keep in same folder</span></label>
-        <label><input type="radio" name="mode" value="folders"><span>Sort into library</span></label>
-      </div>
-      <button type="button" id="library" hidden></button>
-      <div id="pats"></div>
-      <label id="dirsPick" class="pat" hidden>Season folders <select id="seasonDirs"><option value="S{s00}">S07</option><option value="Season {s00}">Season 07</option><option value="Season {s}">Season 7</option><option value="">Leave as they are</option></select></label>
+    <button type="button" class="fmt" aria-haspopup="dialog"><b>File and folder names</b><u>Change</u><span class="fmtLook"></span></button>
+    <div class="gos">
+      <button type="button" id="goOne" class="one" hidden></button>
+      <p id="goHint" class="note" hidden>Open one to rename just that one.</p>
+      <button id="go" class="main large" disabled>Rename</button>
     </div>
-    <button id="go" class="main large" disabled>Rename</button>
   </footer>
 </main>
 
@@ -122,16 +118,10 @@
   </fieldset>
   <form id="setForm">
     <fieldset><legend>Names</legend>
-      <label>Shows, same folder <select data-name="showFmt"></select></label>
-      <label>Shows, library <select data-name="showTree"></select></label>
-      <label>Movies, same folder <select data-name="movieFmt"></select></label>
-      <label>Movies, library <select data-name="movieTree"></select></label>
-      <label>Music, same folder <select data-name="musicFmt"></select></label>
-      <label>Music, library <select data-name="musicTree"></select></label>
-      <p class="note">Pick the one that looks right. A new choice is saved straight away.</p>
+      <button type="button" class="fmt" aria-haspopup="dialog"><b>File and folder names</b><u>Change</u><span class="fmtLook"></span></button>
     </fieldset>
     <fieldset><legend>Name sources</legend>
-      <p class="note">All optional. Shows work without any of these, using TVmaze. Each key is your own: sign up on the site, then paste it here. Keys stay on this computer.</p>
+      <p class="note">All optional. Shows work without any of these, using TVmaze. Each key is your own: sign up on the site, then paste it here. It saves when you leave the box. Keys stay on this computer.</p>
       <label>TheTVDB key <input name="tvdbKey" type="password" autocomplete="off" spellcheck="false"></label>
       <p class="note">Shows. Free for small projects. <a href="https://thetvdb.com/api-information/signup" target="_blank" rel="noreferrer">Get a TheTVDB key</a></p>
       <label>TheTVDB PIN <input name="tvdbPin" type="password" autocomplete="off" placeholder="Only if your key came with one"></label>
@@ -146,7 +136,7 @@
       <label>AniDB client name <input name="anidbClient" type="text" autocomplete="off" spellcheck="false"></label>
       <p class="note">Anime. You make this name up when you register: add a project, then an HTTP client in it with version 1. All lowercase. <a href="https://anidb.net/software/add" target="_blank" rel="noreferrer">Register with AniDB</a></p>
     </fieldset>
-    <button class="main">Save settings</button> <span id="setNote" class="note" role="status"></span>
+    <button class="hide" tabindex="-1">Save keys</button><p id="setNote" class="note" role="status"></p>
   </form>
   <fieldset><legend>YouTube tools</legend>
     <p>If YouTube downloads stop working, updating the downloader usually fixes it.</p>
@@ -156,6 +146,10 @@
     <label class="check"><input id="updates" type="checkbox"> Look for new versions when Spool is open</label>
     <p>Spool asks its GitHub page when it opens, then once a day. It doesn't send anything about you or your files.</p>
     <button id="checkNow" type="button">Check now</button> <span id="checkNote" class="note" role="status"></span>
+  </fieldset>
+  <fieldset><legend>Default settings</legend>
+    <p>Puts names, folders and every other choice back to how Spool comes. Your keys, media folders, followed channels and history stay.</p>
+    <button id="useDefaults" type="button">Use the default settings</button>
   </fieldset>
   <p class="note credits">Episode data comes from <a href="https://www.tvmaze.com" target="_blank" rel="noreferrer">TVmaze</a>, licensed CC BY-SA 4.0, and from <a href="https://thetvdb.com" target="_blank" rel="noreferrer">TheTVDB</a>. Anime data comes from <a href="https://anidb.net" target="_blank" rel="noreferrer">AniDB</a>, song matches from <a href="https://acoustid.org" target="_blank" rel="noreferrer">AcoustID</a>, and some movie data from <a href="https://www.omdbapi.com" target="_blank" rel="noreferrer">OMDb</a>. Movie and episode data comes from <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB. <span id="ver"></span></p>
 </main>
@@ -186,6 +180,37 @@
     <div class="end"><button class="main">Close</button></div>
   </form>
 </dialog>
+<dialog id="fmtBox" aria-labelledby="fmtTitle">
+  <form method="dialog">
+    <h2 id="fmtTitle">File and folder names</h2>
+    <div class="where2">
+      <div class="seg" role="radiogroup" aria-label="Where renamed files go">
+        <label><input type="radio" name="mode" value="same"><span>Keep in same folder</span></label>
+        <label><input type="radio" name="mode" value="folders"><span>Sort into library</span></label>
+      </div>
+      <button type="button" id="library" hidden></button>
+    </div>
+    <fieldset><legend>Shows</legend>
+      <label class="same">Show folder <select id="showDirs" data-name="showDirs"></select></label>
+      <label class="same">Season folder <select id="seasonDirs" data-name="seasonDirs"></select></label>
+      <label class="same">File name <select data-name="showFmt"></select></label>
+      <label class="tree">Folders and file <select data-name="showTree"></select></label>
+      <p class="look" data-look="show"></p>
+    </fieldset>
+    <fieldset><legend>Movies</legend>
+      <label class="same">Movie folder <select id="movieDirs" data-name="movieDirs"></select></label>
+      <label class="same">File name <select data-name="movieFmt"></select></label>
+      <label class="tree">Folders and file <select data-name="movieTree"></select></label>
+      <p class="look" data-look="movie"></p>
+    </fieldset>
+    <fieldset><legend>Music</legend>
+      <label class="same">File name <select data-name="musicFmt"></select></label>
+      <label class="tree">Folders and file <select data-name="musicTree"></select></label>
+      <p class="look" data-look="music"></p>
+    </fieldset>
+    <div class="end"><span class="note">Changes save by themselves.</span><button class="main">Done</button></div>
+  </form>
+</dialog>
 <dialog id="own" aria-labelledby="ownTitle">
   <form id="ownForm">
     <h2 id="ownTitle">Make your own</h2>
@@ -200,6 +225,7 @@
 <dialog id="work" aria-labelledby="workText">
   <h2 id="workText"></h2>
   <progress id="workBar"></progress>
+  <p id="workNow"></p>
   <p class="note">Keep Spool open until this finishes.</p>
 </dialog>
 <dialog id="sure" aria-labelledby="sureText">

@@ -36,25 +36,35 @@ function toast(text, label, act) {
 }
 // working covers the window with a progress bar while files are being moved.
 let doing = "";
-async function working(verb, total, f) {
-  doing = verb;
+let doingWhat = "file";
+async function working(verb, total, f, what = "file") {
+  doing = verb; doingWhat = what;
+  $("workNow").textContent = "";
   moveBar(0, total);
   $("work").showModal();
   try { return await f(); } finally { doing = ""; $("work").close(); }
 }
 function moveBar(done, total) {
-  $("workText").textContent = `${doing} ${done.toLocaleString()} of ${plural(total, "file")}`;
+  $("workText").textContent = `${doing} ${done.toLocaleString()} of ${doingWhat === "both" ? `${total.toLocaleString()} files and folders` : plural(total, doingWhat)}`;
   $("workBar").max = total || 1;
   $("workBar").value = done;
 }
 // loading shows the turning reel while files are read and looked up. Quick jobs finish
 // before it appears, so it doesn't flash.
-let loads = 0, loadTimer;
+let loads = 0;
+// lock keeps the rename buttons from being pressed twice while a rename or refresh is going.
+let renaming = false;
+function lock() {
+  if (loads || renaming) for (const id of ["go", "goOne"]) $(id).disabled = true;
+  else if (S) { $("goOne").disabled = false; count(); }
+}
 async function loading(text, f) {
   loads++;
   loadSay(text);
-  if (loads === 1) loadTimer = setTimeout(() => ($("loading").hidden = false), 300);
-  try { return await f(); } finally { if (!--loads) { clearTimeout(loadTimer); $("loading").hidden = true; } }
+  // It takes the clicks right away, and only fades in if there is something to wait for.
+  $("loading").hidden = false;
+  lock();
+  try { return await f(); } finally { if (!--loads) $("loading").hidden = true; lock(); }
 }
 function loadSay(text, sub = "", done = 0, total = 0) {
   $("loadText").textContent = text;
@@ -119,6 +129,7 @@ $("pickCancel").onclick = () => $("picker").close();
 $("picker").onclose = () => setTimeout(() => pickDone && pickDone(null), 0);
 
 /* Rename */
+let sets = {}; // whether each show's seasons are complete
 let rows = [], moved = new Map(), found = {}, picks = {}, plans = {}, off = new Set(), on = new Set(), planNo = 0;
 const reCode = /s\d{1,4}[\s._-]*e\d{1,4}(?:-?e?\d{1,3}(?!\d|p))*|\b\d{1,2}x\d{2,3}(?:-\d{2,3})*\b|\b(?:19|20)\d\d[ ._-]\d\d[ ._-]\d\d\b/i;
 function lit(name) {
@@ -128,7 +139,7 @@ function lit(name) {
 
 $("addForm").onsubmit = (e) => { e.preventDefault(); add([$("path").value]); };
 $("browse").onclick = async () => { const p = await pickFolders("Choose folders to rename. Hold Ctrl to pick several.", S.lastFolder); if (p.length) add(p); };
-$("clear").onclick = () => { planNo++; rows = []; dirs = []; keep = {}; verdicts.clear(); offDirs.clear(); moved.clear(); found = {}; picks = {}; plans = {}; off.clear(); on.clear(); view = S.view || "all"; note("scanNote", ""); draw(); };
+$("clear").onclick = () => { planNo++; openKey = ""; looseOpen = extrasOpen = false; rows = []; dirs = []; keep = {}; verdicts.clear(); offDirs.clear(); moved.clear(); found = {}; picks = {}; plans = {}; off.clear(); on.clear(); view = S.view || "all"; note("scanNote", ""); draw(); };
 
 async function add(paths) {
   if (!paths[0]?.trim()) return note("scanNote", "Paste a folder, or press Browse to find one.", true);
@@ -174,6 +185,13 @@ async function lookup(group, kind, name, year) {
   if (m.problems.length) throw new Error(m.problems.join(" "));
 }
 // why says which episode list was chosen and how it compares.
+function setSay(s) {
+  if (!s?.say) return null;
+  if (s.full) return el("span", { className: "good" }, s.say);
+  const out = el("span", { className: "missing" }, s.say);
+  if (s.gaps?.length > 4) out.append(" ", el("button", { type: "button", className: "link flush", onclick: (e) => e.target.replaceWith(s.gaps.join(", ")) }, "Show which"));
+  return out;
+}
 function why(group, extra = "") {
   const p = picks[group], f = fits[group];
   if (!p || !f?.length) return null;
@@ -183,11 +201,12 @@ function why(group, extra = "") {
       el("button", { className: "link", onclick: async () => { const r = rows.find((x) => x.group === group); await call("ytseasons", { show: r.show }); await relookOne(group, r); } }, "Stop using them"));
   }
   const mine = f.find((x) => x.source === p.source && x.id === p.id);
-  if (!mine) return el("p", { className: "why2" }, `Using ${site[p.source]}, picked by you.${extra}`);
+  if (!mine) return el("p", { className: "why2" }, `Using ${site[p.source]}, picked by you.${extra} `, setSay(sets[group]));
   const titled = mine.named;
   const say = (x) => (titled ? `${site[x.source]} matches ${x.agree.toLocaleString()} of ${titled.toLocaleString()} titles` : `${site[x.source]} has ${x.found.toLocaleString()} of ${plural(x.total, "file")}`);
   // The other sites' scores are on hover, to keep this to one line.
-  return el("p", { className: "why2", title: f.map(say).join("\n") }, `${S.source === "auto" && f[0] === mine && f.length > 1 ? "Best fit: " : ""}${say(mine)}.${extra}`);
+  return el("p", { className: "why2", title: f.map(say).join("\n") }, `${S.source === "auto" && f[0] === mine && f.length > 1 ? "Best fit: " : ""}${say(mine)}.${extra} `,
+    setSay(sets[group]));
 }
 
 async function relookOne(group, r) {
@@ -215,23 +234,28 @@ const liveDirs = () => (S.mode === "folders" ? [] : dirs.filter((d) => rows.some
 const chosenDirs = () => liveDirs().filter((d) => d.to && !offDirs.has(d.from));
 const within = (p, dir) => p === dir || (p.startsWith(dir) && /[\\/]/.test(p[dir.length]));
 // goAlong updates the list after folders were renamed, so its files are still found.
+const at = (r, path) => ({ ...r, path, dir: path.replace(/[\\/][^\\/]*$/, ""), name: base(path) });
+const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, "");
 function goAlong(done) {
   for (const d of done) {
-    const on2 = (p) => (within(p, d.from) ? d.to + p.slice(d.from.length) : p);
-    for (const r of rows) { r.path = on2(r.path); r.dir = on2(r.dir); r.root = on2(r.root); }
+    const down = d.names && dirOf(d.to) === d.from; // an undo put these back in the inner folder
+    const on2 = (p) => (down ? (d.names.some((n) => within(p, join(d.from, n))) ? d.to + p.slice(d.from.length) : p) : within(p, d.from) ? d.to + p.slice(d.from.length) : p);
+    for (const r of rows) { r.path = on2(r.path); r.dir = on2(r.dir); r.root = on2(r.root); if (r.home) r.home = on2(r.home); }
     for (const set of [off, on]) for (const p of [...set]) if (on2(p) !== p) { set.delete(p); set.add(on2(p)); }
   }
 }
+const nested = (d) => d.to ? d.to === dirOf(d.from) : /two folders/.test(d.note);
 function dirRow(d) {
   const tick = el("input", { type: "checkbox", "aria-label": "Rename the folder " + base(d.from), disabled: !d.to, checked: !!d.to && !offDirs.has(d.from), onchange: () => { tick.checked ? offDirs.delete(d.from) : offDirs.add(d.from); count(); } });
-  return el("div", { className: "row" }, tick, el("div", { className: "old", title: d.from }, base(d.from)), el("div", { className: "new" }, d.to ? el("span", { className: "name" }, base(d.to)) : "Stays as it is", d.note || d.error ? el("span", { className: "why" }, d.error || d.note) : null));
+  return el("div", { className: "row" }, tick, el("div", { className: "old", title: d.from }, nested(d) ? `${base(dirOf(d.from))} \\ ${base(d.from)}` : base(d.from)), el("div", { className: "new" }, d.to ? el("span", { className: "name" }, base(d.to)) : "Stays as it is", d.note || d.error ? el("span", { className: "why" + (d.to && !d.error ? " calm" : "") }, d.error || d.note) : null));
 }
+const dirsInView = (list) => list.filter((d) => view === "all" || (view === "rename") === !!d.to);
 function dirSet() {
-  const shown = liveDirs().filter((d) => view === "all" || (view === "rename") === !!d.to);
+  const shown = dirsInView(liveDirs());
   if (!shown.length) return [];
   const can = shown.filter((d) => d.to);
   const all = el("input", { type: "checkbox", "aria-label": "Select every folder", disabled: !can.length, checked: can.length > 0 && can.every((d) => !offDirs.has(d.from)), onchange: () => { can.forEach((d) => (all.checked ? offDirs.delete(d.from) : offDirs.add(d.from))); draw(); } });
-  return [el("section", { className: "set" }, el("div", { className: "sethead" }, all, el("h2", {}, "Season folders"), el("span", { className: "count" }, plural(shown.length, "folder"))), ...shown.map(dirRow))];
+  return [el("section", { className: "set" }, el("div", { className: "sethead" }, all, el("h2", {}, "Folders"), el("span", { className: "count" }, plural(shown.length, "folder"))), ...shown.map(dirRow))];
 }
 /* Two copies of an episode: compare them, and keep the better one */
 let keep = {}, verdicts = new Map();
@@ -282,19 +306,49 @@ function pairNote(r, p) {
     el("span", { className: kept ? "good" : "why" }, kept ? `${kept === p.path ? "Keeping this one" : "Keeping the other one"}. ${kept === v.better ? `${v.why}.` : "Picked by you."}${kept === p.path ? "" : ` This one moves to ${dupesName()}.`}${kept === p.path && p.first ? ` The other moves to ${dupesName()}.` : ""}` : `${v.why}.${v.better ? ` The better one is probably ${v.better === p.path ? "this one" : "the other one"}.` : ""}`),
     el("span", { className: "acts" }, kept !== p.path ? el("button", { className: "link flush", onclick: choose(p.path) }, "Keep this one") : null, kept !== p.rival ? el("button", { className: "link flush", onclick: choose(p.rival) }, "Keep the other one") : null));
 }
-async function replan() {
+// replanOne works out one show or movie again and leaves the rest of the list as it is, so
+// a change to one file is quick however long the list. It falls back to the whole list when
+// the change could reach other shows.
+async function replanOne(group) {
+  const mine = rows.filter((r) => r.group === group), lib = S.mode === "folders", p = picks[group];
+  const roots = new Set(mine.map((r) => r.root));
+  const twin = rows.some((r) => r.group !== group && r.kind === "show" && roots.has(r.root) && p && picks[r.group]?.name.toLowerCase() === p.name.toLowerCase());
+  const near = (d) => mine.some((r) => within(r.path, d.from) || within(plans[r.path]?.to || "", d.from));
+  const old = dirs.filter(near), shared = old.some((d) => rows.some((r) => r.group !== group && r.kind === "show" && within(r.path, d.from)));
+  if (lib || !mine.length || twin || shared || mine.some((r) => !plans[r.path])) return replan();
+  const no = ++planNo;
+  try {
+    const { files: r, sets: full, dirs: films } = await call("plan", { lift: !!S.seasonDirs, shelf: S.seasonDirs, keep, rows: mine, picks: p ? { [group]: p } : {}, mode: S.mode, library: S.library, show: S.showFmt, movie: S.movieFmt, movieDir: S.movieDirs, music: S.musicFmt, saved: S.source === "filebot" });
+    if (no !== planNo) return;
+    const now = Object.fromEntries(r.map((x) => [x.path, x]));
+    const d = mine[0].kind === "show" ? await call("folders", { files: seasonFiles(mine, now), style: S.seasonDirs, shows: S.showDirs }) : [];
+    if (no !== planNo) return;
+    Object.assign(plans, now);
+    dirs = [...dirs.filter((x) => !old.includes(x)), ...d, ...films];
+    delete sets[group]; Object.assign(sets, full);
+    judgePairs(no);
+  } catch (e) { note("scanNote", e.message, true); }
+  draw();
+}
+const seasonFiles = (list, now) => list.filter((x) => x.kind === "show").map((x) => { const p = now[x.path], ok = !p?.aside && ["ready", "same"].includes(p?.status); return { dir: ok && p.to ? dirOf(p.to) : x.dir, show: picks[x.group]?.name || x.show, year: picks[x.group]?.year || x.year || 0, season: ok ? p.season : x.season }; });
+async function replan(text = "Working out the new names") {
   const no = ++planNo;
   if (!rows.length) { dirs = []; return draw(); }
   const lib = S.mode === "folders";
-  if (lib && !S.library) { plans = {}; draw(); return note("scanNote", "Choose the library folder at the bottom to see new names.", true); }
+  if (lib && !S.library) { plans = {}; draw(); return note("scanNote", "Choose the library folder under File and folder names to see new names.", true); }
   try {
-    const r = await loading("Working out the new names", () => call("plan", { lift: !lib && !!S.seasonDirs, shelf: S.seasonDirs, keep, rows, picks, mode: S.mode, library: S.library, show: lib ? S.showTree : S.showFmt, movie: lib ? S.movieTree : S.movieFmt, music: lib ? S.musicTree : S.musicFmt, saved: S.source === "filebot" }));
+    await joinSame();
     if (no !== planNo) return;
-    const now = Object.fromEntries(r.map((p) => [p.path, p]));
-    const files = rows.filter((x) => x.kind === "show").map((x) => ({ dir: ["ready", "same"].includes(now[x.path]?.status) && now[x.path].to ? now[x.path].to.replace(/[\\/][^\\/]*$/, "") : x.dir, show: picks[x.group]?.name || x.show, season: ["ready", "same"].includes(now[x.path]?.status) ? now[x.path].season : x.season }));
-    const d = !lib && S.seasonDirs && files.length ? await call("folders", { files, style: S.seasonDirs }) : [];
-    if (no !== planNo) return;
-    plans = now; dirs = d;
+    const work = await loading(text, async () => {
+      const { files: r, sets: full, dirs: films } = await call("plan", { lift: !lib && !!S.seasonDirs, shelf: S.seasonDirs, keep, rows, picks, mode: S.mode, library: S.library, show: lib ? S.showTree : S.showFmt, movie: lib ? S.movieTree : S.movieFmt, movieDir: lib ? "" : S.movieDirs, music: lib ? S.musicTree : S.musicFmt, saved: S.source === "filebot" });
+      if (no !== planNo) return;
+      const now = Object.fromEntries(r.map((p) => [p.path, p]));
+      const files = seasonFiles(rows, now);
+      const d = !lib && files.length ? await call("folders", { files, style: S.seasonDirs, shows: S.showDirs }) : [];
+      return { now, full, dirs: [...d, ...films] };
+    });
+    if (no !== planNo || !work) return;
+    plans = work.now; dirs = work.dirs; sets = work.full;
     judgePairs(no);
   } catch (e) { note("scanNote", e.message, true); }
   draw();
@@ -302,38 +356,47 @@ async function replan() {
 // Files with a doubtful title only go ahead when ticked by hand.
 const ticked = (r) => { const s = plans[r.path]?.status; return s === "ready" ? !off.has(r.path) : s === "doubt" && on.has(r.path); };
 const chosen = () => rows.filter(ticked);
-const needsLook = (r) => !["ready", "same"].includes(plans[r.path]?.status) || plans[r.path].guess || r.error;
+const needsLook = (r) => !["ready", "same", "extra"].includes(plans[r.path]?.status) || plans[r.path].guess || r.error;
 // The list can show every file, only what will be renamed, or only what needs a look.
 let view = "";
 const inView = (r, v = view) => v === "all" || (!plans[r.path] ? false : v === "look" ? needsLook(r) : plans[r.path].status === "ready" || on.has(r.path));
 // The folders you added stay folded up behind one button.
 let foldersOpen = false, readTook = "";
 // rootState counts what each folder you added still needs.
-function rootState() {
+const rootState = () => tally((r) => r.root, (d, root) => within(d.from, root));
+// tally counts what each group of files still needs, with the season folders that go with it.
+function tally(key, holds) {
   const roots = new Map();
   for (const r of rows) {
-    if (!roots.has(r.root)) roots.set(r.root, { all: 0, known: 0, rename: 0, same: 0, look: 0, dirs: 0 });
-    const n = roots.get(r.root), p = plans[r.path];
+    const k = key(r);
+    if (!roots.has(k)) roots.set(k, { all: 0, known: 0, rename: 0, same: 0, look: 0, extra: 0, dirs: 0, did: 0, shows: new Set() });
+    const n = roots.get(k), p = plans[r.path];
     n.all++;
+    if (r.kind === "show") n.shows.add(r.group);
     if (!p) continue;
     n.known++;
-    p.status === "ready" ? n.rename++ : p.status === "same" ? n.same++ : n.look++;
+    p.status === "extra" ? n.extra++ : p.status === "ready" || on.has(r.path) ? n.rename++ : p.status === "same" ? (r.did ? n.did++ : n.same++) : n.look++;
   }
-  for (const d of dirs) if (d.to) for (const [root, n] of roots) if (d.from === root || d.from.startsWith(join(root, ""))) n.dirs++;
-  for (const n of roots.values()) n.done = n.known === n.all && n.same === n.all && !n.dirs;
+  for (const d of dirs) if (d.to) for (const [k, n] of roots) if (holds(d, k)) n.dirs++;
+  for (const n of roots.values()) n.done = n.known === n.all && n.same + n.did + n.extra === n.all && !n.dirs;
   return roots;
 }
-function rootSay(n) {
+function rootSay(n, checked) {
   if (n.known < n.all) return el("span", { className: "tag" }, plural(n.all, "file"));
-  if (n.done) return el("span", { className: "tag good" }, n.all === 1 ? "✓ Its 1 file is already right" : `✓ All ${n.all.toLocaleString()} files already right`);
+  const shows = [...n.shows].map((g) => sets[g]).filter((s) => s?.say), full = shows.filter((s) => s.full).length;
+  // One show gets its own words; for several, how many have nothing missing.
+  const set = n.shows.size === 1 ? setSay(shows[0]) : full ? el("span", { className: full === n.shows.size ? "good" : "" }, `Nothing missing in ${full === n.shows.size ? "any" : full} of ${n.shows.size} shows.`) : null;
   const move = [n.rename && plural(n.rename, "file"), n.dirs && plural(n.dirs, "folder")].filter(Boolean).join(" and ");
-  const say = [move && `${move} to rename`, n.look && `${n.look.toLocaleString()} to look at`, n.same && `${n.same.toLocaleString()} already right`].filter(Boolean);
-  return el("span", { className: "tag" }, say.join(", "));
+  const did = n.did && `${n.did.toLocaleString()} renamed`, same = n.same && `${n.same.toLocaleString()} already right`;
+  const mark = checked ? "" : "✓ ";
+  const say = n.done ? (n.did ? `${mark}Rename complete, ${n.same ? [did, same].join(", ") : plural(n.did, "file")}.` : `${mark}${n.same === 1 ? "Its 1 file is" : `All ${n.same.toLocaleString()} files are`} already right.`)
+    : [move && `${move} to rename`, n.look && `${n.look.toLocaleString()} to look at`, did, same].filter(Boolean).join(", ") + ".";
+  return el("span", { className: "tag" }, el("span", { className: n.done ? "good" : "" }, say), set ? " " : null, set, n.extra ? ` Plus ${plural(n.extra, "extra")}.` : null);
 }
 function drawFolders() {
   const roots = rootState();
   const btn = $("foldersBtn"), list = [...roots].sort((a, b) => base(a[0]).localeCompare(base(b[0]), undefined, { numeric: true }));
-  btn.textContent = list.length === 1 ? base(list[0][0]) || list[0][0] : plural(list.length, "folder") + (list.some(([, n]) => n.done) ? `, ${list.filter(([, n]) => n.done).length.toLocaleString()} done` : "");
+  btn.textContent = list.length === 1 ? (base(list[0][0]) || list[0][0]) + (list[0][1].done ? ", done" : "") : plural(list.length, "folder") + (list.some(([, n]) => n.done) ? `, ${list.filter(([, n]) => n.done).length.toLocaleString()} done` : "");
   btn.title = readTook;
   btn.setAttribute("aria-expanded", String(foldersOpen));
   $("folders").hidden = !foldersOpen || !list.length;
@@ -376,7 +439,7 @@ $("movieSource").onchange = async () => {
 async function lookupAll(list) {
   const errors = new Set(), fail = (e) => errors.add(e.message);
   if (S.source === "filebot") {
-    const ask = list.filter((r) => r.kind !== "music");
+    const ask = list.filter((r) => r.kind !== "music" && r.kind !== "extra");
     if (ask.length) {
       const saved = await working("Checking", ask.length, () => call("saved", { paths: ask.map((r) => r.path) })).catch(fail);
       for (const r of ask) if (saved?.[r.path]) {
@@ -386,7 +449,7 @@ async function lookupAll(list) {
       }
     }
   } else {
-    const groups = new Map(list.filter((x) => x.group && x.kind !== "music" && !found[x.group]).map((x) => [x.group, x]));
+    const groups = new Map(list.filter((x) => x.group && x.kind !== "music" && x.kind !== "extra" && !found[x.group]).map((x) => [x.group, x]));
     let done = 0;
     const say = (name) => loadSay("Looking up names", groups.size > 1 ? `${done} of ${groups.size}${name ? `, ${name}` : ""}` : name, done, groups.size);
     if (groups.size) say(groups.size > 1 ? "" : [...groups.values()][0].show);
@@ -396,6 +459,44 @@ async function lookupAll(list) {
   if (songs.length) loadSay("Reading song tags", plural(songs.length, "file"));
   await readMusic(songs, false).catch(fail);
   return errors;
+}
+
+// joinSame puts files back together when their names spell one show two ways, such as
+// "Law Night Patrol" and "Night Patrol". They have to sit in the same folder you added, and
+// have found the same show or one with the same name.
+async function joinSame() {
+  if (S.source === "filebot") return;
+  const kinds = new Map();
+  for (const r of rows) if (r.kind === "show" && picks[r.group]) {
+    if (!kinds.has(r.group)) kinds.set(r.group, { group: r.group, show: r.show, n: 0, roots: new Set(), years: new Set() });
+    const k = kinds.get(r.group);
+    k.n++; k.roots.add(r.root);
+    if (r.year) k.years.add(r.year);
+  }
+  const main = [], into = new Map();
+  for (const k of [...kinds.values()].sort((a, b) => b.n - a.n)) {
+    const p = picks[k.group];
+    const same = main.find((m) => { const q = picks[m.group];
+      return [...k.roots].some((x) => m.roots.has(x)) && ((p.source === q.source && p.id === q.id) || (p.name.toLowerCase() === q.name.toLowerCase() && ![...k.years].some((y) => m.years.size && !m.years.has(y)))); });
+    if (same) into.set(k.group, same); else main.push(k);
+  }
+  if (!into.size) return;
+  for (const r of rows) {
+    const m = into.get(r.group);
+    if (!m) continue;
+    r.orig ??= { kind: r.kind, group: r.group, show: r.show };
+    Object.assign(r, { group: m.group, show: m.show });
+  }
+  for (const g of into.keys()) { delete picks[g]; delete fits[g]; delete found[g]; if (openKey === g) openKey = into.get(g).group; }
+  // More files can point to a better list, so the joined show is checked again as one. A
+  // show you picked yourself stays picked.
+  for (const m of new Set(into.values())) {
+    const kept = picks[m.group], best = fits[m.group]?.[0], mine = !best || best.source !== kept.source || best.id !== kept.id;
+    if (kept.source === "youtube") continue;
+    const got = await call("match", { name: m.show, year: rows.find((r) => r.group === m.group).year, items: rows.filter((r) => r.group === m.group) });
+    found[m.group] = got.list; fits[m.group] = got.fits;
+    picks[m.group] = (mine && got.list.find((c) => c.source === kept.source && c.id === kept.id)) || got.list[got.best] || kept;
+  }
 }
 
 let bySound = false;
@@ -420,35 +521,143 @@ async function relook() {
 }
 
 function draw() {
+  findHomes();
   $("empty").hidden = rows.length > 0;
   drawPats();
-  $("dirsPick").hidden = S.mode === "folders" || !rows.some((r) => r.kind === "show");
   $("foot").hidden = $("clear").hidden = rows.length === 0;
   $("tools").hidden = rows.length === 0;
   drawFolders();
   $("movieFrom").hidden = !rows.some((r) => r.kind === "movie");
-  const sets = new Map();
+  const groups = new Map();
   for (const r of rows) {
-    if (!inView(r)) continue;
-    const k = r.kind === "show" ? r.group : r.kind;
-    if (!sets.has(k)) sets.set(k, []);
-    sets.get(k).push(r);
+    const k = keyOf(r);
+    if (k === "unknown") continue; // these get their own box at the bottom
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
   }
-  for (const l of sets.values()) l.sort((a, b) => a.season - b.season || (a.eps[0] || a.abs) - (b.eps[0] || b.abs) || a.name.localeCompare(b.name));
-  const order = [...sets].sort((a, b) => rank(a[0]) - rank(b[0]));
-  $("list").replaceChildren(...dirSet(), ...order.map(([k, list]) => el("section", { className: "set" }, head(k, list), ...list.map(row))));
-  if (rows.length && !$("list").children.length && rows.every((r) => plans[r.path])) $("list").append(el("p", { className: "note nothing" }, view === "rename" ? "Nothing here needs renaming. " : "Nothing needs a look. ", el("button", { className: "link", onclick: () => { view = "all"; draw(); } }, "Show every file")));
-  // With finished files hidden, say which folders have nothing left to do.
-  const done = view === "rename" && $("list").querySelector(".set") ? [...rootState()].filter(([, n]) => n.done).map(([p]) => base(p) || p) : [];
-  if (done.length) $("list").prepend(el("p", { className: "note alright good" }, `✓ Already right, nothing to rename: ${done.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).slice(0, 12).join(", ")}${done.length > 12 ? ` and ${done.length - 12} more` : ""}`));
+  for (const l of groups.values()) l.sort((a, b) => a.season - b.season || (a.eps[0] || a.abs) - (b.eps[0] || b.abs) || a.name.localeCompare(b.name));
+  const order = [...groups].sort((a, b) => rank(a[0]) - rank(b[0]) || nameOf(a[0]).localeCompare(nameOf(b[0]), undefined, { numeric: true }));
+  folded = order.length > 1;
+  const right = (what) => el("p", { className: "note nothing" }, what, el("button", { className: "link", onclick: () => { view = "all"; draw(); } }, "Show every file"));
+  if (folded) drawFolded(order);
+  else {
+    $("list").replaceChildren(...dirSet(), ...order.map(([k, l]) => [k, l.filter((r) => r.kind !== "extra" && inView(r)), l.filter((r) => r.kind === "extra" && plans[r.path])]).filter(([, l, x]) => l.length || x.length).map(([k, l, x]) => el("section", { className: "set" }, l.length ? head(k, l) : null, ...l.map(row), extrasOf(x))));
+    if (order.length && !$("list").querySelector(".row:not(.extra)") && !$("list").querySelector(".sethead") && rows.every((r) => plans[r.path])) $("list").prepend(right([...rootState().values()].every((n) => n.done) ? el("span", { className: "good" }, "✓ Everything here is already right. ") : view === "rename" ? "Nothing here needs renaming. " : "Nothing needs a look. "));
+  }
+  $("list").append(...leftovers());
   count();
 }
-const rank = (k) => ({ movie: 1, music: 2, unknown: 3 })[k] || 0;
+// With several shows on the list, each one folds to a line. One is open at a time, and that
+// is the one the smaller button at the bottom renames. Finished ones move below the rest and
+// show a check.
+let folded = false, openKey = "", wasDone = new Set();
+const keyOf = (r) => (r.kind === "show" ? r.group : r.kind === "extra" ? homes.get(r.home) || "unknown" : r.kind);
+// homes ties each folder that has extras to the show or movie it belongs to: the one with
+// the most files in there.
+let homes = new Map();
+function findHomes() {
+  const votes = new Map(rows.filter((r) => r.kind === "extra").map((r) => [r.home, new Map()]));
+  homes = new Map();
+  if (!votes.size) return;
+  for (const r of rows) {
+    if (r.kind !== "show" && r.kind !== "movie") continue;
+    for (let d = r.dir, i = 0; i < 12; i++) {
+      const v = votes.get(d);
+      if (v) { const k = keyOf(r); v.set(k, (v.get(k) || 0) + 1); }
+      const up = d.replace(/[\\/][^\\/]*$/, "");
+      if (up === d) break;
+      d = up;
+    }
+  }
+  for (const [d, v] of votes) if (v.size) homes.set(d, [...v].sort((a, b) => b[1] - a[1])[0][0]);
+}
+const nameOf = (k) => ({ movie: "Movies", music: "Music" })[k] || picks[k]?.name || rows.find((r) => r.group === k)?.show || "";
+function heading(k) {
+  if (!folded) return el("h2", {}, nameOf(k));
+  return el("h2", {}, el("button", { type: "button", className: "fold", "aria-expanded": String(k === openKey), onclick: () => openOne(k) }, nameOf(k)));
+}
+function openOne(k) {
+  openKey = openKey === k ? "" : k;
+  extrasOpen = false;
+  draw();
+  const s = $("list").querySelector(".set.open");
+  const y = s?.getBoundingClientRect().top;
+  if (s && (y < $("top").getBoundingClientRect().bottom || y > innerHeight * .6)) s.scrollIntoView({ block: "start" });
+  ($("list").querySelector(".set.open .fold") || [...$("list").querySelectorAll(".fold")].find((b) => b.dataset.key === k))?.focus({ preventScroll: true });
+}
+// leftovers lists the files Spool can't name in a box of their own, under the folder each
+// one is in, so they don't look like one more show.
+let looseOpen = false, extrasOpen = false;
+const steps = (p) => p.split(/[\\/]/).filter(Boolean);
+function byFolder(list, label) {
+  const m = new Map();
+  for (const r of list) { const k = label(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+  return [...m].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+}
+const tallies = (groups) => groups.slice(0, 5).map(([n, l]) => (groups.length === 1 ? n : `${n}, ${l.length.toLocaleString()}`)).join("; ") + (groups.length > 5 ? `; and ${plural(groups.length - 5, "more folder")}` : "");
+function folderRows([where, files]) {
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  // When every file in a folder is left for the same reason, say it once.
+  const whys = new Set(files.map((r) => (r.error ? "" : plans[r.path].note || ""))), why = whys.size === 1 && files.length > 1 ? [...whys][0] : "";
+  const many = why.startsWith("An extra") ? "Extra or half episodes that no list covers." : why.replace("what this is", "what these are").replace("the name you want", "the names you want");
+  return [el("p", { className: "where" }, el("b", {}, where), ` ${plural(files.length, "file")}. ${many}`), ...files.map((r) => { const line = row(r); if (why) line.classList.add("said"); return line; })];
+}
+function leftovers() {
+  const list = rows.filter((r) => keyOf(r) === "unknown" && plans[r.path] && plans[r.path].status !== "same");
+  if (!list.length) return [];
+  const top = (r) => base(r.root) || r.root, one = list.length === 1;
+  return [el("section", { className: "loose", "aria-label": "Files Spool can't name" },
+    el("p", {}, el("button", { type: "button", className: "fold", "aria-expanded": String(looseOpen), onclick: () => { looseOpen = !looseOpen; draw(); $("list").querySelector(".loose .fold").focus({ preventScroll: true }); } }, `${plural(list.length, "file")} Spool can't name`), el("span", { className: "tag" }, `In ${tallies(byFolder(list, top))}`)),
+    el("p", { className: "note" }, `${one ? "It isn't" : "These aren't"} part of a show or movie Spool knows, so ${one ? "it stays" : "they stay"} as ${one ? "it is" : "they are"} unless you type a name.`),
+    ...(looseOpen ? byFolder(list, (r) => [top(r), ...steps(r.dir.slice(r.root.length))].join(" \\ ")).flatMap(folderRows) : []))];
+}
+// extrasOf lists the trailers, clips and songs in a show's own folder, at the end of the show.
+function extrasOf(list) {
+  if (!list.length) return null;
+  const inside = (r) => (r.kind === "extra" && homes.get(r.home) === "movie" ? [base(r.home)] : []).concat(steps(r.dir.slice(r.home.length)));
+  return el("div", { className: "extras" },
+    el("p", {}, el("button", { type: "button", className: "fold", "aria-expanded": String(extrasOpen), onclick: () => { extrasOpen = !extrasOpen; draw(); $("list").querySelector(".extras .fold")?.focus({ preventScroll: true }); } }, `Extras, ${list.length.toLocaleString()}`), el("span", { className: "tag" }, `${tallies(byFolder(list, (r) => inside(r)[0] || "In the show's folder"))}. They keep their names.`)),
+    ...(extrasOpen ? byFolder(list, (r) => inside(r).join(" \\ ") || "In the show's folder").flatMap(folderRows) : []));
+}
+function drawFolded(order) {
+  const live = liveDirs(), own = new Map(live.map((d) => { const r = rows.find((x) => (x.kind === "show" || x.kind === "movie") && (within(x.path, d.from) || within(plans[x.path]?.to || "", d.from))); return [d, r && keyOf(r)]; }));
+  const state = tally(keyOf, (d, k) => own.get(d) === k);
+  // A show folds up when it's finished, and can still be opened again.
+  if (state.get(openKey)?.done && !wasDone.has(openKey)) openKey = "";
+  wasDone = new Set([...state].filter(([, n]) => n.done).map(([k]) => k));
+  const line = ([k, every]) => {
+    const list = every.filter((r) => r.kind !== "extra"), extra = every.filter((r) => r.kind === "extra" && plans[r.path]);
+    const n = state.get(k), mine = live.filter((d) => own.get(d) === k);
+    if (k === openKey) {
+      let shown = list.filter((r) => inView(r));
+      const folders = dirsInView(mine);
+      if (!shown.length && !folders.length) shown = list.filter(needsLook);
+      if (!shown.length && !folders.length) shown = list;
+      return el("section", { className: "set open" }, head(k, shown.length ? shown : list), ...(folders.length ? [el("p", { className: "sub" }, "Folders"), ...folders.map(dirRow), shown.length ? el("p", { className: "sub" }, "Files") : null] : []), ...shown.map(row), extrasOf(extra));
+    }
+    const can = list.filter((r) => plans[r.path]?.status === "ready"), dirs = mine.filter((d) => d.to), some = can.some(ticked) || dirs.some((d) => !offDirs.has(d.from));
+    const all = el("input", { type: "checkbox", "aria-label": `Rename ${nameOf(k)}`, disabled: !can.length && !dirs.length, checked: some, onchange: () => {
+      can.forEach((r) => (all.checked ? off.delete(r.path) : off.add(r.path)));
+      dirs.forEach((d) => (all.checked ? offDirs.delete(d.from) : offDirs.add(d.from)));
+      draw();
+    } });
+    all.indeterminate = some && (can.some((r) => !ticked(r)) || dirs.some((d) => offDirs.has(d.from)));
+    const h = heading(k);
+    h.firstChild.dataset.key = k;
+    return el("section", { className: "set line", onclick: (e) => { if (!e.target.closest("button, input")) openOne(k); } }, n.done ? el("span", { className: "good check", "aria-hidden": "true" }, "✓") : all, h, rootSay(n, true));
+  };
+  const done = order.filter(([k]) => state.get(k).done), todo = order.filter(([k]) => !state.get(k).done && (view !== "look" || state.get(k).known < state.get(k).all || k === openKey || rows.some((r) => keyOf(r) === k && inView(r))));
+  const out = todo.map(line);
+  if (!todo.length) out.push(el("p", { className: "note nothing" }, done.length === order.length ? el("span", { className: "good" }, rows.some((r) => keyOf(r) === "unknown") ? "✓ Every show and movie here is already right." : "✓ Everything here is already right.") : "Nothing needs a look."));
+  out.push(...done.map(line));
+  $("list").replaceChildren(...out);
+}
+const rank = (k) => ({ movie: 1, music: 2 })[k] || 0;
 const title = (c) => `${c.name}${c.year || c.country ? ` (${[c.year || "", c.country].filter(Boolean).join(", ")})` : ""}`;
 const titleIn = (c, group) => title(c) + (new Set(found[group].map((x) => x.source)).size > 1 ? ` on ${site[c.source]}` : "");
 
 function options(group) {
-  const s = el("select", { "aria-label": "Match", onchange: () => { unfix(group); if (s.value === "") delete picks[group]; else picks[group] = found[group][s.value]; replan(); } },
+  const s = el("select", { "aria-label": "Match", onchange: () => { unfix(group); if (s.value === "") delete picks[group]; else picks[group] = found[group][s.value]; s.disabled = true; replanOne(group); } },
     el("option", { value: "", selected: !picks[group] }, "Best guess from the file name"),
     ...found[group].map((c, i) => el("option", { value: i, selected: picks[group] === c }, titleIn(c, group))));
   return s;
@@ -471,9 +680,9 @@ function head(k, list) {
       try { await readMusic(rows.filter((r) => r.kind === "music"), sound); bySound = sound; note("scanNote", ""); } catch (e) { note("scanNote", e.message, true); }
       replan();
     } }, el("option", { value: "tags", selected: !bySound }, "Use the tags in each file"), el("option", { value: "sound", selected: bySound }, "Match by sound, AcoustID"));
-    return el("div", { className: "sethead" }, all, el("h2", {}, "Music"), how, n);
+    return el("div", { className: "sethead" }, all, heading(k), how, n);
   }
-  if (k === "movie" || k === "unknown") return el("div", { className: "sethead" }, all, el("h2", {}, k === "movie" ? "Movies" : "Left as they are"), n);
+  if (k === "movie") return el("div", { className: "sethead" }, all, heading(k), n);
   const f = list[0], opts = found[k];
   const box = el("input", { value: f.show, "aria-label": "Show name to search for" });
   const again = el("form", { onsubmit: async (e) => {
@@ -483,7 +692,7 @@ function head(k, list) {
   again.hidden = !!opts?.length || !opts;
   const link = el("input", { placeholder: "Paste the channel or playlist link", "aria-label": "YouTube channel or playlist link", spellcheck: false });
   const tube = el("form", { className: "tube", hidden: true, onsubmit: (e) => { e.preventDefault(); if (link.value.trim()) busy(e.target.querySelector("button"), () => usePlaylists(k, f.show, link.value)); } }, link, el("button", {}, "Use these seasons"));
-  return el("div", { className: "sethead" }, all, el("h2", {}, picks[k]?.name || f.show),
+  return el("div", { className: "sethead" }, all, heading(k),
     opts?.length ? options(k) : null,
     again, opts?.length ? el("button", { className: "link", onclick: (e) => { again.hidden = false; e.target.hidden = true; box.focus(); box.select(); } }, "Different show?") : null,
     opts && picks[k]?.source !== "youtube" ? el("button", { className: "link", onclick: (e) => { tube.hidden = false; e.target.hidden = true; link.focus(); } }, "Use YouTube playlists") : null, n, tube, why(k, (moved ? ` ${plural(moved, "file")} ${moved === 1 ? "gets" : "get"} a new episode number to match.` : "") + (guessed ? ` ${plural(guessed, "file")} ${guessed === 1 ? "uses" : "use"} a best guess.` : "")), f.known ? el("p", { className: "why2" }, "Using what FileBot saved in these files.") : null,
@@ -495,7 +704,7 @@ function head(k, list) {
 function row(r) {
   const p = plans[r.path] || {};
   const tick = el("input", { type: "checkbox", "aria-label": "Rename " + r.name, disabled: p.status !== "ready" && p.status !== "doubt", checked: ticked(r),
-    onchange: () => { if (p.status === "doubt") tick.checked ? on.add(r.path) : on.delete(r.path); else tick.checked ? off.delete(r.path) : off.add(r.path); count(); } });
+    onchange: () => { if (p.status === "doubt") tick.checked ? on.add(r.path) : on.delete(r.path); else tick.checked ? off.delete(r.path) : off.add(r.path); drawFolders(); count(); } });
   const cell = el("div", { className: "new" });
   const text = p.rel || "";
   const edit = () => {
@@ -515,8 +724,13 @@ function row(r) {
   if (r.kind === "show" && picks[r.group] && picks[r.group].source !== "youtube" && !p.aside && !r.newName && !r.known && (r.fixed || p.guess || (p.moved && r.part) || !["ready", "same"].includes(p.status))) {
     cell.append(el("button", { className: "link flush pick", onclick: (e) => pickEpisode(r, e.target) }, r.fixed ? "Pick another episode" : "Pick the episode"));
   }
-  if (r.kind === "movie" && found[r.group]?.length && (found[r.group].length > 1 || !picks[r.group])) cell.append(options(r.group));
-  return el("div", { className: "row " + (p.status || "") }, tick, el("div", { className: "old", title: r.path }, ...lit(r.name)), cell);
+  if (r.kind === "movie" && found[r.group]?.length && (found[r.group].length > 1 || !picks[r.group])) {
+    const which = () => el("label", { className: "which" }, "Which movie is it?", options(r.group));
+    // With the year in its name and a match for it, the choice stays out of the way.
+    const sure = picks[r.group] && r.year && picks[r.group].year === r.year;
+    cell.append(sure ? el("button", { type: "button", className: "link flush pick", onclick: (e) => { const w = which(); e.target.replaceWith(w); w.querySelector("select").focus(); } }, "Different movie?") : which());
+  }
+  return el("div", { className: `row ${p.status || ""}${r.kind === "movie" ? " film" : ""}` }, tick, el("div", { className: "old", title: r.path }, ...lit(r.name)), cell, r.kind === "movie" ? solo(() => filmOf(r), "one", true) : null);
 }
 
 // pickEpisode swaps the link for a list of every episode, the file's own season first.
@@ -529,7 +743,7 @@ async function pickEpisode(r, btn) {
   const seasons = [...new Set(eps.map((e) => e.season))].sort((a, b) => (b === r.season) - (a === r.season) || (b === 0) - (a === 0) || a - b);
   const s = el("select", { "aria-label": "Episode for " + r.name, onchange: () => {
     if (s.value === "auto") delete r.fixed; else r.fixed = s.value.split("x").map(Number);
-    off.delete(r.path); on.delete(r.path); replan();
+    off.delete(r.path); on.delete(r.path); s.disabled = true; replanOne(r.group);
   } }, el("option", { value: "", disabled: true, selected: true }, "Which episode is it?"), r.fixed ? el("option", { value: "auto" }, "Let Spool decide") : null,
     ...seasons.map((n) => el("optgroup", { label: n ? `Season ${n}` : "Specials" }, ...eps.filter((e) => e.season === n).map((e) => el("option", { value: `${e.season}x${e.number}` }, `${code(e)} - ${e.name}${used.has(code(e)) ? "  (you have this)" : ""}`)))));
   btn.replaceWith(s); s.focus();
@@ -544,7 +758,7 @@ async function nameByHand(r, name, line) {
   const redraw = () => { const next = row(r); line.replaceWith(next); line = next; drawFolders(); count(); };
   redraw();
   try {
-    const [p] = await call("plan", { lift: S.mode !== "folders" && !!S.seasonDirs, shelf: S.seasonDirs, rows: [r], picks: {}, mode: S.mode, library: S.library, show: S.showFmt, movie: S.movieFmt });
+    const { files: [p] } = await call("plan", { lift: S.mode !== "folders" && !!S.seasonDirs, shelf: S.seasonDirs, rows: [r], picks: {}, mode: S.mode, library: S.library, show: S.showFmt, movie: S.movieFmt });
     if (r.newName !== name) return;
     const same = p.to.toLowerCase();
     if (p.status === "ready" && rows.some((x) => x !== r && plans[x.path]?.to?.toLowerCase() === same)) Object.assign(p, { status: "clash", note: "Two of your files would get this name" });
@@ -553,11 +767,48 @@ async function nameByHand(r, name, line) {
   } catch (e) { note("scanNote", e.message, true); }
 }
 
+// filesOf counts what a rename would move, with the captions and notes that go along.
+const filesOf = (list) => list.reduce((a, r) => a + 1 + (plans[r.path].with?.length || 0) + (plans[r.path].first?.length || 0), 0);
+const sayMoves = (n, f) => [n && plural(n, "file"), f && plural(f, "folder")].filter(Boolean).join(" and ");
+// Season folders that hold these files, now or once they've moved.
+const dirsFor = (list, live = chosenDirs()) => live.filter((d) => list.some((r) => within(r.path, d.from) || within(plans[r.path]?.to || "", d.from)));
+// filmOf gives a movie's button everything that belongs to it, such as its captions. Only
+// the first row that will be renamed gets the button, and a video comes before captions.
+const captions = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup)$/i;
+function filmOf(r) {
+  const all = rows.filter((x) => x.kind === "movie" && x.group === r.group), go = all.filter((x) => ticked(x) && inView(x));
+  return r === (go.find((x) => !captions.test(x.ext)) || go[0]) ? all : [];
+}
+// onItsOwn lists what can be renamed on its own: each show, each movie, and the music together.
+const jobOf = (r) => (r.kind === "show" ? "show " + r.group : r.kind === "movie" ? "movie " + r.group : r.kind === "extra" ? "show " + keyOf(r) : r.kind);
+const onItsOwn = (live) => new Set(rows.filter((r) => ticked(r) || live.some((d) => within(r.path, d.from))).map(jobOf));
+// solo makes a button that renames one show, movie or folder and leaves the rest alone.
+// It hides when it would do the same as the big button.
+let solos = [], several = false;
+function solo(of, className, short) {
+  const b = el("button", { type: "button", className, onclick: () => { const list = of(); renameThese(list.filter(ticked), dirsFor(list)); } });
+  const label = (live) => {
+    const list = of(), what = sayMoves(filesOf(list.filter(ticked)), dirsFor(list, live).length);
+    b.hidden = !what || !several;
+    b.textContent = short ? "Rename" : `Rename ${what}`;
+    b.title = short ? `Rename only this, ${what}` : "Rename only this one";
+  };
+  label(chosenDirs()); solos.push([b, label]);
+  return b;
+}
 function count() {
-  const n = chosen().reduce((a, r) => a + 1 + (plans[r.path].with?.length || 0) + (plans[r.path].first?.length || 0), 0);
-  const f = chosenDirs().length;
-  $("go").textContent = n || f ? `Rename ${[n && plural(n, "file"), f && plural(f, "folder")].filter(Boolean).join(" and ")}` : "Nothing to rename";
-  $("go").disabled = !n && !f;
+  const live = chosenDirs(), n = filesOf(chosen()), f = live.length;
+  several = onItsOwn(live).size > 1;
+  $("go").textContent = n || f ? `Rename ${several ? "all " : ""}${sayMoves(n, f)}` : "Nothing to rename";
+  $("go").disabled = !n && !f || renaming || loads > 0;
+  const mine = folded && openKey ? rows.filter((r) => keyOf(r) === openKey) : [];
+  const what = sayMoves(filesOf(mine.filter(ticked)), dirsFor(mine, live).length);
+  $("goOne").hidden = !several || !what;
+  $("goOne").textContent = `Rename ${({ movie: "the movies", music: "the music" })[openKey] || nameOf(openKey)}`;
+  $("goOne").title = `Rename only this, ${what}`;
+  $("goHint").hidden = !several || !folded || !!openKey;
+  solos = solos.filter(([b]) => b.isConnected);
+  for (const [, label] of solos) label(live);
 }
 
 // sure asks before replacing titles that disagree with the episode list.
@@ -589,20 +840,35 @@ async function dupesReady(r) {
   await replan(); // the new names point at the folder that was picked
   return true;
 }
-$("go").onclick = async () => {
-  const list = chosen(), odd = list.filter((r) => plans[r.path].status === "doubt").length;
+$("go").onclick = () => renameThese(chosen(), chosenDirs());
+$("goOne").onclick = () => { const mine = rows.filter((r) => keyOf(r) === openKey); renameThese(mine.filter(ticked), dirsFor(mine)); };
+async function renameThese(list, dirs) {
+  if (renaming || loads) return;
+  renaming = true;
+  lock();
+  try { await renameNow(list, dirs); } finally { renaming = false; lock(); }
+}
+async function renameNow(list, dirs) {
+  if (!list.length && !dirs.length) return;
+  const odd = list.filter((r) => plans[r.path].status === "doubt").length;
   if (odd && !(await sure(odd, list.length))) return;
   const spare = list.find((r) => plans[r.path].aside || plans[r.path].first);
   if (spare && !(await dupesReady(spare))) return;
   const moves = list.flatMap((r) => { const p = plans[r.path]; return [...(p.first || []), { from: r.path, to: p.to, aside: !!p.aside }, ...(p.with || []).map((m) => ({ ...m, aside: !!p.aside }))]; });
-  const folders = chosenDirs().map((d) => ({ from: d.from, to: d.to }));
+  const folders = dirs.map((d) => ({ from: d.from, to: d.to }));
   try {
-    const b = await working("Renaming", moves.length + folders.length, () => call("rename", { folders, moves }));
+    const b = await working("Renaming", moves.length + folders.length, () => call("rename", { folders, moves }), !folders.length ? "file" : moves.length ? "both" : "folder");
     const bad = Object.fromEntries(b.moves.filter((m) => m.error).map((m) => [m.from, m.error]));
     const ok = b.moves.length - Object.keys(bad).length;
-    const gone = new Set(b.moves.filter((m) => !m.error).map((m) => m.from));
-    rows.filter((r) => gone.has(r.path)).forEach((r) => moved.set(r.path, r));
-    rows = rows.filter((r) => !gone.has(r.path));
+    const gone = new Map(b.moves.filter((m) => !m.error).map((m) => [m.from, m]));
+    // Renamed files stay on the list under their new names, so the counts add up. Copies
+    // that were set aside leave it.
+    rows = rows.flatMap((r) => {
+      const m = gone.get(r.path);
+      if (!m) return [r];
+      moved.set(r.path, r); on.delete(r.path);
+      return m.aside ? [] : [{ ...at(r, m.to), did: true }];
+    });
     rows.forEach((r) => (r.error = bad[r.path] ? "Not renamed: " + bad[r.path] : ""));
     note("scanNote", ok < b.moves.length ? `${plural(b.moves.length - ok, "file")} couldn't be renamed. The reason is next to each one.` : "", ok < b.moves.length);
     const went = (b.folders || []).filter((f) => !f.error), stuck = (b.folders || []).filter((f) => f.error);
@@ -610,41 +876,55 @@ $("go").onclick = async () => {
     const cleared = (b.gone || []).filter((d) => !d.why).length, kept = (b.gone || []).filter((d) => d.why);
     if (kept.length) note("scanNote", `Moved the episodes, but left ${plural(kept.length, "folder")} in place. ${base(kept[0].dir)}: ${kept[0].why}.`, true);
     if (stuck.length) note("scanNote", `Couldn't rename ${plural(stuck.length, "folder")}. ${base(stuck[0].from)}: ${stuck[0].error}.`, true);
-    await replan();
+    await replan("Refreshing the list");
     toast(`Renamed ${[ok && plural(ok, "file"), went.length && plural(went.length, "folder")].filter(Boolean).join(" and ") || "nothing"} in ${secs(b.ms)}.${cleared ? ` Removed ${plural(cleared, "empty folder")}.` : ""}`, ok || went.length ? "Undo" : "", () => undo([b.id], ok));
   } catch (e) { note("scanNote", e.message, true); }
   count();
-};
+}
 
 function drawMode() {
   document.querySelectorAll("[name=mode]").forEach((r) => (r.checked = r.value === S.mode));
   $("library").hidden = S.mode !== "folders";
   $("library").textContent = S.library || "Choose library folder";
   drawPats();
-  $("seasonDirs").value = S.seasonDirs;
 }
-$("seasonDirs").onchange = async () => { await save({ seasonDirs: $("seasonDirs").value }); await replan(); if (S.seasonDirs) $("rename").scrollTop = 0; };
+$("useDefaults").onclick = async () => {
+  const keys = ["mode", "view", "showFmt", "showTree", "seasonDirs", "showDirs", "movieFmt", "movieTree", "movieDirs", "musicFmt", "musicTree", "movieSource", "ytQuality", "ytThumb", "ytSubs", "ytPause", "ytPauseSecs", "updates"];
+  const was = Object.fromEntries(keys.map((k) => [k, S[k]]));
+  was.episodeSource = S.source;
+  const again = () => { view = S.view || "all"; rows.length ? relook() : draw(); };
+  try { S = await call("defaults"); drawState(); again(); toast("Every choice is back to the default.", "Undo", async () => { await save(was); again(); }); } catch (e) { toast(e.message); }
+};
 async function save(change) { S = await call("settings", change); drawState(); }
-document.querySelectorAll("[name=mode]").forEach((r) => (r.onchange = async () => { await save({ mode: r.value }); note("scanNote", ""); replan(); }));
-$("library").onclick = async () => { const p = await pickFolder("Choose your library folder", S.library || S.lastFolder); if (p) { await save({ library: p }); note("scanNote", ""); replan(); } };
+document.querySelectorAll("[name=mode]").forEach((r) => (r.onchange = async () => { await save({ mode: r.value }); note("scanNote", ""); renamed(); }));
+$("library").onclick = async () => { const p = await pickFolder("Choose your library folder", S.library || S.lastFolder); if (p) { await save({ library: p }); note("scanNote", ""); renamed(); } };
 
 /* Naming styles, picked by example */
 const samples = {
   show: { n: "Lantern Bay", y: "2019", s: "2", s00: "02", e: "1", e00: "01", s00e00: "S02E01", sxe: "2x01", t: "The Last Ferry", date: "2020-09-20" },
-  movie: { n: "The Paper Rocket", y: "2021" },
+  movie: { n: "The Paper Rocket", y: "2021", quality: "2160p" },
+  showDirs: { n: "Lantern Bay", y: "2019" },
+  seasonDirs: { s: "2", s00: "02" },
+  movieDirs: { n: "The Paper Rocket", y: "2021" },
   music: { n: "The Porch Owls", artist: "The Porch Owls", albumartist: "The Porch Owls", album: "Slow Rain", y: "2018", track: "11", disc: "1", t: "Paper Boats" },
 };
 const parts = {
   show: [["n", "Show name"], ["y", "Year"], ["s00e00", "S02E01"], ["sxe", "2x01"], ["s00", "Season number"], ["t", "Episode title"], ["date", "Air date"]],
-  movie: [["n", "Movie name"], ["y", "Year"]],
+  movie: [["n", "Movie name"], ["y", "Year"], ["quality", "Quality"]],
+  showDirs: [["n", "Show name"], ["y", "Year"]],
+  seasonDirs: [["s00", "Season, 02"], ["s", "Season, 2"]],
+  movieDirs: [["n", "Movie name"], ["y", "Year"]],
   music: [["artist", "Artist"], ["albumartist", "Album artist"], ["album", "Album"], ["y", "Year"], ["disc", "Disc number"], ["track", "Track number"], ["t", "Song title"]],
 };
 // The first of each is the default.
 const styles = {
   showFmt: ["{n} - {s00e00} - {t}", "{n} ({y}) - {s00e00} - {t}", "{n} - {sxe} - {t}", "{n} {s00e00} {t}", "{n} - {s00e00}", "{s00e00} - {t}"],
-  showTree: ["{n} ({y})/Season {s00}/{n} ({y}) - {s00e00} - {t}", "{n}/Season {s00}/{n} - {s00e00} - {t}", "{n}/Season {s}/{n} - {s00e00} - {t}", "{n}/Season {s00}/{n} - {sxe} - {t}", "{n}/{n} - {s00e00} - {t}"],
-  movieFmt: ["{n} ({y})", "{n} - {y}", "{n}"],
-  movieTree: ["{n} ({y})/{n} ({y})", "Movies/{n} ({y})/{n} ({y})", "{n} ({y})", "{n}/{n}"],
+  showTree: ["{n}/S{s00}/{n} - {s00e00} - {t}", "{n} ({y})/Season {s00}/{n} ({y}) - {s00e00} - {t}", "{n}/Season {s00}/{n} - {s00e00} - {t}", "{n}/Season {s}/{n} - {s00e00} - {t}", "{n}/Season {s00}/{n} - {sxe} - {t}", "{n}/{n} - {s00e00} - {t}"],
+  movieFmt: ["{n} ({y}) - {quality}", "{n} ({y})", "{n} ({y}) ({quality})", "{n} - {y}", "{n}"],
+  movieDirs: ["{n} ({y})", "{n}", ""],
+  seasonDirs: ["S{s00}", "Season {s00}", "Season {s}", ""],
+  showDirs: ["", "{n}", "{n} ({y})"],
+  movieTree: ["{n} ({y})/{n} ({y}) - {quality}", "Movies/{n} ({y})/{n} ({y}) - {quality}", "{n} ({y})/{n} ({y})", "{n} ({y})", "{n}/{n}"],
   musicFmt: ["{track} - {artist} - {t}", "{track} - {t}", "{artist} - {t}", "{artist} - {album} - {track} - {t}"],
   musicTree: ["Music/{albumartist}/{album} ({y})/{track} - {t}", "{albumartist}/{album} ({y})/{track} - {t}", "{albumartist}/{album}/{track} - {t}", "{albumartist}/{album}/{track} - {artist} - {t}"],
 };
@@ -654,27 +934,38 @@ const example = (k, style) => style.replace(/\{(\w+)\}/g, (_, x) => samples[kind
   .map((p) => p.replace(/\(\)|\[\]/g, "").replace(/\s+/g, " ").replace(/( - )(- )+/g, " - ").replace(/^[ -]+|[ .-]+$/g, "")).filter(Boolean).join(" \\ ");
 function fillStyles(sel, k) {
   const list = styles[k].includes(S[k]) ? styles[k] : [S[k], ...styles[k]];
-  const say = (s) => example(k, s) + (!styles[k].includes(s) ? "  (yours)" : "");
+  const say = (s) => (s ? example(k, s) : "Leave as they are") + (!styles[k].includes(s) ? "  (yours)" : "");
   sel.replaceChildren(...list.map((s) => el("option", { value: s }, say(s))), el("option", { value: "own" }, "Make my own…"));
   sel.value = S[k];
   sel.onchange = async () => {
     const pick = sel.value === "own" ? await makeOwn(k) : sel.value;
-    if (!pick) return void (sel.value = S[k]);
-    try { await save({ [k]: pick }); sel.value = S[k]; replan(); } catch (e) { sel.value = S[k]; toast(e.message); }
+    if (!pick && sel.value !== "") return void (sel.value = S[k]);
+    try { await save({ [k]: pick }); sel.value = S[k]; renamed(); } catch (e) { sel.value = S[k]; toast(e.message); }
   };
 }
-// drawPats shows a naming list for each kind of file waiting to be renamed.
-function drawPats() {
-  const has = new Set(rows.map((r) => r.kind)), end = S.mode === "folders" ? "Tree" : "Fmt";
-  const want = [["show", "Show names"], ["movie", "Movie names"], ["music", "Song names"]].filter(([k]) => has.has(k)).map(([k, t]) => [k + end, t]);
-  const now = want.map(([k]) => k + S[k]).join();
-  if ($("pats").dataset.now === now) return; // leave an open list alone
-  $("pats").dataset.now = now;
-  $("pats").replaceChildren(...want.map(([k, t]) => { const s = el("select"); fillStyles(s, k); return el("label", { className: "pat" }, t, s); }));
+// The naming choices live in one window. The button that opens it shows how names look now.
+function sampleOf(kind) {
+  const folder = (k, none) => (S[k] ? example(k, S[k]) : none), end = kind === "music" ? ".mp3" : ".mkv";
+  if (S.mode === "folders") return [base(S.library || "") || "Your library", example(kind + "Tree", S[kind + "Tree"]) + end].join(" \\ ");
+  const dirs = { show: [folder("showDirs", "Your show folder"), folder("seasonDirs", "Your season folder")], movie: [folder("movieDirs", "Your folder")], music: [] }[kind];
+  return [...dirs, example(kind + "Fmt", S[kind + "Fmt"]) + end].join(" \\ ");
 }
+function drawPats() {
+  const kinds = ["show", "movie", "music"], on = kinds.filter((k) => rows.some((r) => r.kind === k));
+  for (const p of document.querySelectorAll("[data-look]")) p.textContent = sampleOf(p.dataset.look);
+  for (const b of document.querySelectorAll(".fmtLook")) b.replaceChildren(...(b.closest("footer") && on.length ? on : ["show", "movie"]).map((k) => el("span", {}, sampleOf(k))));
+  $("fmtBox").dataset.mode = S.mode;
+}
+let namesChanged = false;
+for (const b of document.querySelectorAll("button.fmt")) b.onclick = () => { namesChanged = false; $("fmtBox").showModal(); };
+// A long list is only worked out again once, when the window closes.
+$("fmtBox").onclose = () => { if (namesChanged) replan(); };
+const renamed = () => ($("fmtBox").open ? (namesChanged = true) : replan());
 function makeOwn(k) {
   const box = $("ownText"), kind = kindOf(k), tree = k.endsWith("Tree");
-  const look = () => { const made = /\{\w+\}/.test(box.value) && [...box.value.matchAll(/\{(\w+)\}/g)].every((m) => m[1] in samples[kind]) ? example(k, box.value) : ""; $("ownLook").textContent = made || "Add at least one part"; $("ownSave").disabled = !made; };
+  // Folders need enough in their name for Spool, and Plex, to know what they are.
+  const wrong = { seasonDirs: (s) => (/(?:^|[\s._-])(?:season|series|s)[\s.-]*\d+(?:[\s._-]|$)/i.test(s) ? "" : "Start it with S or Season, such as S02"), showDirs: () => (box.value.includes("{n}") ? "" : "Add the show name"), movieDirs: () => (box.value.includes("{n}") ? "" : "Add the movie name") }[k];
+  const look = () => { let made = /\{\w+\}/.test(box.value) && [...box.value.matchAll(/\{(\w+)\}/g)].every((m) => m[1] in samples[kind]) ? example(k, box.value) : ""; const no = made && k.endsWith("Dirs") ? (/[\\/]/.test(box.value) ? "This names one folder, so leave out the slash" : wrong(made)) : ""; if (no) made = ""; $("ownLook").textContent = made || no || "Add at least one part"; $("ownSave").disabled = !made; };
   const put = (text) => { box.setRangeText(text, box.selectionStart, box.selectionEnd, "end"); box.focus(); look(); };
   $("ownParts").replaceChildren(...parts[kind].map(([x, t]) => el("button", { type: "button", onclick: () => put(`{${x}}`) }, t)), ...(tree ? [el("button", { type: "button", onclick: () => put("/") }, "New folder")] : []));
   box.value = S[k]; look(); box.oninput = look;
@@ -688,13 +979,15 @@ function makeOwn(k) {
 }
 
 /* History */
-async function undo(ids, total) {
+async function undo(ids, total, only = {}) {
   try {
-    const back = await working("Putting back", total, () => call("undo", { ids })), m = back.moves;
+    const back = await working("Putting back", total, () => call("undo", { ids, only })), m = back.moves;
     goAlong(back.folders);
     const bad = m.filter((x) => x.error).length;
-    const have = new Set(rows.map((x) => x.path));
-    for (const x of m) if (!x.error && moved.has(x.to) && !have.has(x.to)) rows.push(moved.get(x.to));
+    const now = new Map(m.filter((x) => !x.error).map((x) => [x.from, x.to])), have = new Set();
+    rows = rows.map((r) => { const to = now.get(r.path); if (to) have.add(to); return to ? moved.get(to) || { ...at(r, to), did: false } : r; });
+    for (const r of rows) have.add(r.path);
+    for (const to of now.values()) if (moved.has(to) && !have.has(to)) rows.push(moved.get(to)); // copies that were set aside
     replan();
     const what = [m.length - bad && plural(m.length - bad, "file"), back.folders.length && plural(back.folders.length, "folder")].filter(Boolean).join(" and ") || "nothing";
     toast(`Put back ${what}.${bad ? ` ${plural(bad, "file")} couldn't be put back.` : ""}`);
@@ -702,34 +995,76 @@ async function undo(ids, total) {
   if (!$("history").hidden) drawHistory();
 }
 const base = (p) => p.split(/[\\/]/).pop();
-let undoing = new Map(); // batches ticked in History, with how many files each holds
+let undoing = new Map(); // ticked in History: each rename, with the shows in it to undo
+let opened = new Set(); // renames that are open to see their files
 async function drawHistory() {
   const h = await call("history");
-  const good = (b) => b.moves.filter((m) => !m.error).length;
-  const dirsOf = (b) => (b.folders || []).filter((f) => !f.error).length;
-  const open = h.filter((b) => !b.undone && (good(b) || dirsOf(b)));
-  undoing = new Map([...undoing].filter(([id]) => open.some((b) => b.id === id)));
-  const go = el("button", { className: "main", onclick: () => undo([...undoing.keys()], [...undoing.values()].reduce((a, n) => a + n, 0)) });
-  const all = el("button", { onclick: () => { const full = undoing.size === open.length; undoing = new Map(full ? [] : open.map((b) => [b.id, good(b)])); ticks.forEach((t) => (t.checked = !full)); label(); } });
+  // Each rename is split by show, so one can be undone without the rest.
+  const shows = new Map(h.map((b) => {
+    const m = new Map();
+    for (const [list, what] of [[b.folders || [], "dirs"], [b.moves, "files"]]) for (const x of list) {
+      if (!m.has(x.show)) m.set(x.show, { show: x.show, dirs: [], files: [], n: 0, nd: 0 });
+      const s = m.get(x.show);
+      s[what].push(x);
+      if (!x.error && !b.undone) what === "dirs" ? s.nd++ : s.n++;
+    }
+    return [b.id, [...m.values()].sort((a, c) => base(a.show).localeCompare(base(c.show), undefined, { numeric: true }))];
+  }));
+  const can = (b) => (b.undone ? [] : shows.get(b.id).filter((s) => s.n || s.nd));
+  const open = h.filter((b) => can(b).length);
+  undoing = new Map([...undoing].flatMap(([id, set]) => { const b = open.find((x) => x.id === id), left = b && can(b).filter((s) => set.has(s.show)).map((s) => s.show); return left?.length ? [[id, new Set(left)]] : []; }));
+  const count2 = () => open.reduce((a, b) => { for (const s of can(b)) if (undoing.get(b.id)?.has(s.show)) { a.files += s.n; a.dirs += s.nd; a.shows.push(base(s.show)); } return a; }, { files: 0, dirs: 0, shows: [] });
+  const go = el("button", { className: "main", onclick: () => {
+    const only = {};
+    for (const b of open) { const set = undoing.get(b.id); if (set && set.size < can(b).length) only[b.id] = [...set]; }
+    undo([...undoing.keys()], count2().files, only);
+  } });
+  const every = () => open.every((b) => undoing.get(b.id)?.size === can(b).length);
+  const all = el("button", { onclick: () => { undoing = new Map(every() ? [] : open.map((b) => [b.id, new Set(can(b).map((s) => s.show))])); label(); } });
   const ticks = [];
   const label = () => {
-    const files = [...undoing.values()].reduce((a, n) => a + n, 0);
+    const n = count2(), part = open.some((b) => undoing.has(b.id) && undoing.get(b.id).size < can(b).length);
+    const what = sayMoves(n.files, n.dirs);
     go.disabled = !undoing.size;
-    go.textContent = undoing.size ? `Undo ${plural(undoing.size, "rename")}${files ? `, ${plural(files, "file")}` : ""}` : "Tick renames to undo";
-    all.textContent = undoing.size === open.length ? "Untick all" : "Tick all";
+    go.textContent = !undoing.size ? "Tick what to undo" : part && n.shows.length === 1 ? `Undo ${n.shows[0]}, ${what}` : `Undo ${plural(undoing.size, "rename")}, ${what}`;
+    all.textContent = every() ? "Untick all" : "Tick all";
+    ticks.forEach((f) => f());
   };
-  label();
+  const move = (m) => el("div", { className: "move" }, el("span", {}, base(m.from)), el("span", {}, base(m.to), m.error === "undone" ? el("span", { className: "tag" }, " Put back") : m.error ? el("span", { className: "bad" }, " " + m.error) : null));
   const line = (b) => {
-    const n = good(b), nd = dirsOf(b), can = !b.undone && (n || nd), all2 = [...(b.folders || []), ...b.moves];
-    const tick = el("input", { type: "checkbox", "aria-label": "Select this rename", checked: undoing.has(b.id), disabled: !can, onclick: (e) => e.stopPropagation(), onchange: () => { tick.checked ? undoing.set(b.id, n) : undoing.delete(b.id); label(); } });
-    if (can) ticks.push(tick);
-    const from = [...new Set(b.moves.map((m) => m.from.split(/[\\/]/).slice(0, -1).pop()))];
-    const d = el("details", {}, el("summary", {}, el("b", {}, new Date(b.when).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
-      el("span", { className: "note" }, `${b.undone ? `${[b.moves.length && plural(b.moves.length, "file"), b.folders?.length && plural(b.folders.length, "folder")].filter(Boolean).join(" and ")}, undone` : `${[n && plural(n, "file"), nd && plural(nd, "folder")].filter(Boolean).join(" and ") || "0 files"} in ${secs(b.ms)}`}. ${all2.length ? base((b.moves[0] || all2[0]).to) : ""}${from.length > 1 ? ` and more, from ${from.length} folders` : b.moves.length > 1 ? " and more" : ""}`)));
-    d.ontoggle = () => { if (d.open && d.children.length === 1) d.append(...all2.map((m) => el("div", { className: "move" }, el("span", {}, base(m.from)), el("span", {}, base(m.to), m.error && m.error !== "undone" ? el("span", { className: "bad" }, " " + m.error) : null)))); };
+    const mine = shows.get(b.id), left = can(b), split = mine.length > 1;
+    const n = left.reduce((a, s) => a + s.n, 0), nd = left.reduce((a, s) => a + s.nd, 0);
+    const tick = el("input", { type: "checkbox", "aria-label": "Select this rename", disabled: !left.length, onclick: (e) => e.stopPropagation(), onchange: () => { tick.checked ? undoing.set(b.id, new Set(left.map((s) => s.show))) : undoing.delete(b.id); label(); } });
+    ticks.push(() => { const k = undoing.get(b.id)?.size || 0; tick.checked = k > 0; tick.indeterminate = k > 0 && k < left.length; });
+    const names = mine.map((s) => base(s.show)), gone = mine.length - left.length;
+    const said = b.undone ? `${sayMoves(b.moves.length, (b.folders || []).length)}, undone. ` : `${sayMoves(n, nd) || "0 files"}${gone ? ` left, ${plural(gone, "show")} put back` : ` in ${secs(b.ms)}`}. `;
+    const d = el("details", { open: opened.has(b.id) }, el("summary", {}, el("b", {}, new Date(b.when).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
+      el("span", { className: "note" }, said + names.slice(0, 6).join(", ") + (names.length > 6 ? ` and ${names.length - 6} more` : ""))));
+    const fill = () => {
+      if (d.children.length > 1) return;
+      for (const s of mine) {
+        const ok = !b.undone && (s.n || s.nd), files = [...s.dirs, ...s.files];
+        if (!split) { d.append(...files.map(move)); continue; }
+        const pick = el("input", { type: "checkbox", "aria-label": `Select ${base(s.show)}`, disabled: !ok, onclick: (e) => e.stopPropagation(), onchange: () => {
+          const set = undoing.get(b.id) || new Set();
+          pick.checked ? set.add(s.show) : set.delete(s.show);
+          set.size ? undoing.set(b.id, set) : undoing.delete(b.id);
+          label();
+        } });
+        ticks.push(() => (pick.checked = !!undoing.get(b.id)?.has(s.show)));
+        pick.checked = !!undoing.get(b.id)?.has(s.show);
+        const list = el("details", {}, el("summary", { title: s.show }, el("b", {}, base(s.show)), el("span", { className: "note" }, ok ? sayMoves(s.n, s.nd) : `${sayMoves(s.files.length, s.dirs.length)}, put back`)));
+        list.ontoggle = () => { if (list.open && list.children.length === 1) list.append(...files.map(move)); };
+        d.append(el("div", { className: "batch part" }, pick, list));
+      }
+    };
+    if (d.open) fill();
+    d.ontoggle = () => { if (d.open) { opened.add(b.id); fill(); } else opened.delete(b.id); };
     return el("div", { className: "batch" }, tick, d);
   };
-  $("batches").replaceChildren(...(h.length ? [open.length ? el("div", { className: "acts" }, go, open.length > 1 ? all : null) : null, ...h.map(line)].filter(Boolean)
+  const lines = h.map(line);
+  label();
+  $("batches").replaceChildren(...(h.length ? [open.length ? el("div", { className: "acts" }, go, open.length > 1 ? all : null) : null, ...lines].filter(Boolean)
     : [el("p", { className: "note" }, "Nothing renamed yet. Each rename shows up here, and you can undo it.")]));
 }
 
@@ -849,15 +1184,15 @@ function choose(list) {
     ...list.map((c) => el("div", { className: "pl plhead one" }, el("button", { className: "plname", onclick: () => findVideos(c.url) }, c.title, tick(c)), el("span", { className: "tag" }, fans(c.fans))))));
 }
 // openFollowed loads everything from a show you follow.
-function openFollowed(c, newOnly = false) {
+function openFollowed(c) {
   $("found").scrollIntoView({ block: "nearest" });
-  return findVideos(c.url, 0, { show: c.name, season: c.season, newOnly });
+  return findVideos(c.url, 0, { show: c.name, season: c.season });
 }
 
 // open shows a channel, playlist or video. Everything ticked is kept in listing.picked,
 // as video id to the playlist it was ticked in ("" for the plain video list).
 function open(l, more = {}) {
-  listing = { ...l, show: more.show || l.name, newOnly: !!more.newOnly, picked: new Map(), by: "list", guide: null };
+  listing = { ...l, show: more.show || l.name, picked: new Map(), by: "list", guide: null };
   const single = !l.many;
   listing.playlists = l.playlists.map((p) => ({ ...p, season: seasonIn(p.title), videos: null, open: false, reverse: false }));
   if (l.many && !l.playlists.length && l.url.includes("list=")) {
@@ -962,17 +1297,35 @@ function otherNumber(v, from) {
   return a && b && (a[0] !== b[0] || a[1] !== b[1]) ? a : null;
 }
 
+// aired is the exact day a video came out, from the matched episode. YouTube's own lists
+// only say "3 weeks ago", so a video without a match shows none.
+function aired(v) {
+  const day = listing.guide?.aired?.[v.id] || v.aired, d = new Date(day + "T12:00");
+  return el("span", { className: "aired" }, isNaN(d) ? "" : d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }));
+}
 function videoRow(v, from) {
   const mine = listing.picked.get(v.id) === from, n = numberOf(v, from);
   const mineToo = have(v), file = listing.owned?.found[v.id];
   const c = el("input", { type: "checkbox", checked: mine, onchange: () => { if (c.checked) { listing.picked.set(v.id, from); (listing.forced ??= new Set()).add(v.id); } else listing.picked.delete(v.id); drawFound(); } });
   const as = otherNumber(v, from);
-  const mark = mineToo ? el("span", { className: "got", title: file || "Downloaded with Spool" }, as ? `You have this as S${two(as[0])}E${two(as[1])}` : "You have this") : listing.owned?.folders.length ? el("span", { className: "fresh" }, "New") : null;
-  return el("label", { className: "vid" + (mineToo ? " owned" : "") }, c, el("span", {}, v.title, " ", mark),
+  const mark = mineToo ? el("span", { className: "got", title: file || "Downloaded with Spool" }, as ? `Yours is S${two(as[0])}E${two(as[1])}` : "") : null;
+  return el("label", { className: "vid" + (mineToo ? " owned" : "") }, c, el("span", {}, v.title, " ", mark), aired(v),
     el("span", { className: "code" }, n ? `S${two(n[0])}E${two(n[1])}` : ""), el("time", {}, length(v.duration)));
 }
 
-const l0 = () => listing.newOnly;
+// The list opens on what's new. What you already have waits in its own tab.
+const onHave = (l = listing) => (l.tab || (loaded().some((v) => !have(v)) ? "new" : "have")) === "have" && loaded().some(have);
+function tabsRow(l) {
+  const all = loaded(), got = all.filter(have).length;
+  if (!got) return null;
+  const tab = (id, text) => el("button", { type: "button", role: "tab", "aria-selected": String(onHave() === (id === "have")), onclick: () => { l.tab = id; drawFound(); } }, text);
+  return el("div", { className: "tabs", role: "tablist", "aria-label": "Which videos to show" }, tab("new", `New, ${(all.length - got).toLocaleString()}`), tab("have", `Already have, ${got.toLocaleString()}`));
+}
+// haveList is every video you have, once each, numbered as your own files are.
+function haveList(l) {
+  const from = (v) => l.playlists.find((p) => p.videos?.some((x) => x.id === v.id))?.id || "";
+  return el("section", { className: "part" }, ...loaded().filter(have).map((v) => videoRow(v, from(v))));
+}
 function playlistRow(p) {
   const vids = p.videos || [], free = vids.filter((v) => !have(v)), on = vids.filter((v) => listing.picked.get(v.id) === p.id).length;
   const all = el("input", { type: "checkbox", "aria-label": `Tick everything in ${p.title}`, disabled: p.loading, checked: on > 0 && on >= free.length, onchange: async () => {
@@ -992,7 +1345,8 @@ function playlistRow(p) {
       vids.length > 1 || !followed ? el("div", { className: "acts" },
         vids.length > 1 && listing.by !== "date" && p.season !== "" ? el("button", { className: "link flush", onclick: () => { p.reverse = !p.reverse; drawFound(); } }, "Number from the other end") : null,
         followed ? el("span", { className: "tag" }, "Following") : el("button", { className: "link flush", onclick: () => followThis({ ...listing, url: p.url, videos: p.videos }, p.season !== "" ? `${listing.show}, season ${p.season}` : listing.show, p) }, "Follow this playlist")) : null,
-      ...vids.filter((v) => !l0() || !have(v)).map((v) => videoRow(v, p.id))) : null);
+      free.length ? null : el("p", { className: "note" }, vids.length ? "Nothing new. You have all of these." : "No videos here."),
+      ...free.map((v) => videoRow(v, p.id))) : null);
 }
 
 async function followThis(l, label, p) {
@@ -1011,13 +1365,12 @@ function ownedLine(l) {
   if (!S.mediaFolders.length) return el("p", { className: "note" }, "Tell Spool where your media is and it can mark what you already have. ", setup("Add media folders"));
   if (!o.folders.length) return el("p", { className: "note" }, o.failed.length ? `Couldn't open ${o.failed.join("; ")}. ` : `None of your media folders has a folder called ${l.show}, so everything here counts as new. `, setup("Check media folders"));
   const got = all.filter(have).length;
-  const only = el("input", { type: "checkbox", checked: !!l.newOnly, onchange: () => { l.newOnly = only.checked; drawFound(); } });
   const odd = l.by === "list" ? l.playlists.flatMap((p) => (p.videos || []).filter((v) => otherNumber(v, p.id))).length : 0;
   const fix = odd ? el("p", { className: "warn" }, `${plural(odd, "copy").replace(/copys/, "copies")} you have ${odd === 1 ? "is" : "are"} numbered differently from these playlists. `, el("button", { className: "link", onclick: async (e) => {
     e.target.disabled = true;
     try { await call("yttie", { show: l.show, link: l.url }); show("rename"); await add(o.folders); } catch (x) { note("scanNote", x.message, true); }
   } }, "Renumber them in Rename")) : null;
-  return el("div", { className: "note ownline" }, fix, el("span", { title: o.folders.join("\n") }, `You have ${got} of these ${plural(all.length, "video")}. Checked ${plural(o.files, "file")} in ${o.folders.map(base).join(", ")}.`), el("label", {}, only, " Only show new"));
+  return el("div", { className: "note ownline" }, fix, el("span", { title: o.folders.join("\n") }, `You have ${got} of these ${plural(all.length, "video")}. Checked ${plural(o.files, "file")} in ${o.folders.map(base).join(", ")}.`));
 }
 
 function drawFound() {
@@ -1055,10 +1408,12 @@ function drawFound() {
       l.within ? el("button", { onclick: () => findVideos(l.within) }, "Show its whole playlist") : null,
       l.channel ? el("button", { onclick: () => findVideos(l.channel) }, "Show the whole channel") : null,
       channel && !l.fixed && !S.channels.some((c) => c.url === l.url) ? el("button", { onclick: () => followThis(l, l.show) }, "Follow this channel") : null)),
-    l.playlists.length ? el("section", { className: "part" }, el("h3", {}, l.playlists.length > 1 ? `${plural(l.playlists.length, "playlist")}` : "Playlist"), ...l.playlists.map(playlistRow)) : null,
-    l.videos.length ? el("section", { className: "part" }, el("div", { className: "parthead" }, el("h3", {}, l.playlists.length ? "Newest videos" : plural(l.videos.length, "video")),
+    tabsRow(l), onHave(l) ? haveList(l) : null,
+    !onHave(l) && l.playlists.length ? el("section", { className: "part" }, el("h3", {}, l.playlists.length > 1 ? `${plural(l.playlists.length, "playlist")}` : "Playlist"), ...l.playlists.map(playlistRow)) : null,
+    !onHave(l) && l.videos.length ? el("section", { className: "part" }, el("div", { className: "parthead" }, el("h3", {}, l.playlists.length ? "Newest videos" : plural(l.videos.length, "video")),
       free.length > 1 ? el("button", { className: "link", onclick: () => { const full = onV === free.length; free.forEach((v) => (full ? l.picked.delete(v.id) : l.picked.set(v.id, ""))); drawFound(); } }, onV === free.length ? "Untick these" : "Tick these") : null),
-      ...l.videos.filter((v) => !l.newOnly || !have(v)).map((v) => videoRow(v, ""))) : null].filter(Boolean));
+      free.length ? null : el("p", { className: "note" }, "Nothing new here. You have all of these."),
+      ...free.map((v) => videoRow(v, ""))) : null].filter(Boolean));
   main.scrollTop = top;
 }
 const stateText = { waiting: "Waiting", downloading: "Downloading", finishing: "Finishing", done: "Saved", failed: "Failed", stopped: "Stopped" };
@@ -1084,7 +1439,7 @@ function drawFollows() {
       checking ? el("div", { className: "tag" }, "Checking…") : !n ? null : n.error ? el("div", { className: "bad" }, n.error) : el("div", { className: "tag" },
         n.checked ? `You have ${n.got.toLocaleString()} of ${plural(n.total, "video")}.` : S.mediaFolders.length ? `No folder called ${c.name} in your media folders, so all ${plural(n.total, "video")} count as missing.` : `${plural(n.total, "video")}. Add your media folders in Settings to see which ones you have.`,
         n.videos.length ? ` ${n.videos.length} posted since you followed.` : ""),
-      !checking && miss ? el("button", { onclick: () => openFollowed(c, true) }, n.checked ? `See the ${miss.toLocaleString()} you're missing` : `See all ${plural(miss, "video")}`) : null);
+      !checking && miss ? el("button", { onclick: () => openFollowed(c) }, n.checked ? `See the ${miss.toLocaleString()} you're missing` : `See all ${plural(miss, "video")}`) : null);
   }) : [el("p", { className: "note item" }, "Follow a channel or playlist to check it for new episodes.")]));
 }
 $("check").onclick = () => busy($("check"), async () => { checking = true; drawFollows(); try { news = Object.fromEntries((await call("ytcheck")).map((x) => [x.url, x])); S = await call("state"); note("ytNote", ""); } catch (e) { note("ytNote", e.message, true); } checking = false; drawFollows(); });
@@ -1121,16 +1476,18 @@ function drawMedia() {
   $("media").replaceChildren(...(S.mediaFolders.length ? S.mediaFolders.map((p) => el("li", {}, el("span", {}, p), el("button", { type: "button", className: "link", onclick: () => setMedia(S.mediaFolders.filter((x) => x !== p)) }, "Remove"))) : [el("li", { className: "note" }, "None yet. Add the folders that hold your shows, such as your Plex TV folder.")]));
 }
 
+// A key saves as soon as you leave its box.
+for (const box of $("setForm").querySelectorAll("input")) box.onchange = () => $("setForm").requestSubmit();
 $("setForm").onsubmit = async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   const keys = ["tmdbKey", "tvdbKey", "tvdbPin", "omdbKey", "acoustidKey", "acoustidUser", "anidbClient"], fresh = keys.some((k) => f[k]);
   for (const k of keys) if (!f[k]) delete f[k];
+  if (!fresh) return;
   if (f.tvdbKey && !f.tvdbPin) f.tvdbPin = "";
   try {
     await save(f);
     keys.forEach((k) => (e.target[k].value = ""));
-    if (!fresh) { note("setNote", "Saved."); return replan(); }
     note("setNote", "Checking your keys…");
     const bad = Object.values(await call("testkeys"));
     note("setNote", bad.length ? `Saved, but ${bad.join(" ")}` : f.anidbClient && keys.filter((k) => f[k]).length === 1 ? "Saved." : "Saved. Your keys work.", bad.length);
@@ -1194,6 +1551,8 @@ const ev = new EventSource("/api/events?t=" + encodeURIComponent(key));
 ev.onmessage = (m) => {
   const { kind, data } = JSON.parse(m.data);
   if (kind === "rename" && doing) moveBar(data.done, data.total);
+  if (kind === "now" && doing) $("workNow").textContent = data;
+  if (kind === "step" && loads) loadSay($("loadText").textContent, `${data.say}, ${data.done.toLocaleString()} of ${data.total.toLocaleString()}`, data.done, data.total);
   if (kind === "reading" && loads) $("loadSub").textContent = `${plural(data, "file")} so far`;
   if (kind === "update" && !getting) { $("update-bar").hidden = false; drawRelease(); }
   if (kind === "release") { S.newest = data; drawRelease(); }
