@@ -106,7 +106,7 @@ func anidbShows(ctx context.Context, name string) ([]Candidate, error) {
 		c, near := Candidate{ID: a.ID, Source: "anidb", URL: "https://anidb.net/anime/" + strconv.Itoa(a.ID)}, 0.0
 		for _, t := range a.Titles {
 			if t.Type == "main" && c.Name == "" || t.Type == "official" && t.Lang == "en" {
-				c.Name = t.Text
+				c.Name = quotes(t.Text)
 			}
 			s := alike(want, words(t.Text))
 			if norm(t.Text) == norm(name) {
@@ -155,7 +155,7 @@ func anidbEpisodes(ctx context.Context, id int) ([]Episode, error) {
 		}
 		for _, t := range e.Titles {
 			if ep.Title == "" || t.Lang == "en" {
-				ep.Title = t.Text
+				ep.Title = quotes(t.Text)
 			}
 		}
 		out = append(out, ep)
@@ -165,6 +165,9 @@ func anidbEpisodes(ctx context.Context, id int) ([]Episode, error) {
 	})
 	return out, nil
 }
+
+// quotes fixes AniDB writing "I`m" for "I'm".
+func quotes(s string) string { return strings.ReplaceAll(s, "`", "'") }
 
 // animeLike spots the way anime files are usually named: "[Group] Show - 012".
 func animeLike(items []Item) bool {

@@ -33,6 +33,7 @@ func scan(paths []string) (items []Item, failed []string) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
+	last := time.Now()
 	add := func(root, dir, name string, size int64) {
 		var it Item
 		switch {
@@ -48,6 +49,10 @@ func scan(paths []string) (items []Item, failed []string) {
 		it.Path, it.Dir, it.Size, it.Root = filepath.Join(dir, name), dir, size, root
 		mu.Lock()
 		items = append(items, it)
+		if time.Since(last) > 150*time.Millisecond {
+			last = time.Now()
+			emit("reading", len(items))
+		}
 		mu.Unlock()
 	}
 	var walk func(string, string)
@@ -261,11 +266,20 @@ func picked(r Row, all []Episode) []Episode {
 func placeAll(rows []Row, group string, c Candidate, all []Episode) (map[string]Placed, map[string]string) {
 	x := indexTitles(c.Name, all)
 	at, taken := map[string]Placed{}, map[string]string{}
+	var items []Item
+	for _, r := range rows {
+		if r.Group == group {
+			items = append(items, r.Item)
+		}
+	}
+	items = counted(items, all)
+	n := -1
 	for _, r := range rows {
 		if r.Group != group {
 			continue
 		}
-		p := x.place(r.Item, all)
+		n++
+		p := x.place(items[n], all)
 		if e := picked(r, all); e != nil {
 			p = Placed{Eps: e, Moved: true, Why: "Picked by you"}
 		}
@@ -402,6 +416,9 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			case at.Eps == nil && (r.Season < 0 || len(r.Eps) == 0):
 				p.Status, p.Note = "missing", unlisted
 				continue
+			case at.Eps == nil && at.Long:
+				v, p.Guess = ownNumbers(r.Item, c), true
+				p.Note = "Its number counts from the start of the show, and the " + c.Name + " list stops before that"
 			case at.Eps == nil && r.Title == "":
 				v, p.Guess = ownNumbers(r.Item, c), true
 				calm = "Best guess from the file's name, since the " + c.Name + " list doesn't have this episode"

@@ -107,10 +107,26 @@ type Placed struct {
 	Moved bool   // numbered by its title, not by the number in its name
 	Doubt string // why it might be wrong
 	Why   string // how it was worked out, if not by number or title
+	Long  bool   // its number counts from the start of the show
 }
 
 // place finds a file's episode by its number, or by its title when those disagree.
 func (x *titleIndex) place(it Item, all []Episode) Placed {
+	if it.Abs > 0 && len(it.Eps) > 0 {
+		p := x.placeOne(it, all)
+		if p.Eps == nil || p.Doubt != "" {
+			it.Abs = 0
+			if q := x.placeOne(it, all); q.Eps != nil && q.Doubt == "" && it.Title != "" {
+				p = q // its title settles it
+			}
+		}
+		p.Long = true
+		return p
+	}
+	return x.placeOne(it, all)
+}
+
+func (x *titleIndex) placeOne(it Item, all []Episode) Placed {
 	eps := find(it, all)
 	doubt := titleDoubt(it.Title, eps, all)
 	if eps != nil && doubt == "" {

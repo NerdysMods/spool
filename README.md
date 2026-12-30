@@ -10,6 +10,7 @@ Spool is new, so try it on a few files first. You can undo a rename from the His
 
 - Matches files to episode lists and shows every new name before it changes anything.
 - Renames season folders, and moves episodes that are in the wrong season's folder.
+- Handles anime numbered straight through, such as 019 in a Season 2 folder.
 - Renames captions and `.nfo` files along with their episode.
 - Compares two copies of an episode, keeps the better one, and moves the other to a folder you choose. It doesn't delete videos or replace existing files.
 - Downloads YouTube videos you have the right to download, and numbers them for Plex.

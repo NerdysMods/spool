@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -17,6 +18,13 @@ type Fit struct {
 	Moved int `json:"moved"` // of those, how many have another number there
 	Named int `json:"named"` // files that have a title
 	Doubt int `json:"doubt"` // files whose own title says otherwise
+	home  int // files already in the right season's folder
+}
+
+// compare puts the better fit first. When two lists have the same files, the one whose
+// seasons match your folders wins.
+func (f Fit) compare(g Fit) int {
+	return cmp.Or(g.score()-f.score(), g.home-f.home)
 }
 
 func (f Fit) score() int { return f.Found + 2*f.Agree - f.Moved - 3*f.Doubt }
@@ -84,7 +92,7 @@ func matchShow(ctx context.Context, name string, year int, items []Item) (Match,
 		if len(fits[i]) > 0 {
 			best := fits[i][0]
 			for _, f := range fits[i][1:] {
-				if f.score() > best.score() {
+				if f.compare(best) < 0 {
 					best = f
 				}
 			}
@@ -95,7 +103,7 @@ func matchShow(ctx context.Context, name string, year int, items []Item) (Match,
 	if failed == len(src) && saved == "" {
 		return m, errors.New(m.Problems[0])
 	}
-	slices.SortStableFunc(m.Fits, func(a, b Fit) int { return b.score() - a.score() })
+	slices.SortStableFunc(m.Fits, Fit.compare)
 	if len(m.Fits) > 0 {
 		m.Best = slices.IndexFunc(m.List, func(c Candidate) bool { return c.Source == m.Fits[0].Source && c.ID == m.Fits[0].ID })
 	}
@@ -117,7 +125,7 @@ func matchShow(ctx context.Context, name string, year int, items []Item) (Match,
 func fit(c Candidate, eps []Episode, items []Item) Fit {
 	f := Fit{Candidate: c, Total: len(items)}
 	x := indexTitles(c.Name, eps)
-	for _, it := range items {
+	for _, it := range counted(items, eps) {
 		if it.Title != "" {
 			f.Named++
 		}
@@ -126,6 +134,9 @@ func fit(c Candidate, eps []Episode, items []Item) Fit {
 			continue
 		}
 		f.Found++
+		if it.Season == p.Eps[0].Season {
+			f.home++
+		}
 		if it.Title == "" {
 			continue
 		}

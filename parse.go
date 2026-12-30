@@ -21,6 +21,7 @@ type Item struct {
 	Eps    []int  `json:"eps"`
 	Part   string `json:"part"` // the "b" in "Episode 08b"
 	Abs    int    `json:"abs"`
+	Loose  bool   `json:"loose,omitempty"` // a bare number, with the season only from its folder
 	Date   string `json:"date"`
 	Ext    string `json:"ext"` // includes subtitle language, e.g. ".en.srt"
 	Group  string `json:"group"`
@@ -186,7 +187,7 @@ func parse(name string, dirs []string) Item {
 	default:
 		sea := seasonFromDirs(dirs)
 		if m := reLoneEp.FindStringSubmatch(base); m != nil && sea >= 0 {
-			it.Season, it.Eps, it.Title = sea, []int{atoi(m[1])}, oldTitle(base[len(m[0]):])
+			it.Season, it.Eps, it.Title, it.Loose = sea, []int{atoi(m[1])}, oldTitle(base[len(m[0]):]), true
 			show("")
 			break
 		}
@@ -194,7 +195,7 @@ func parse(name string, dirs []string) Item {
 			show(m[1])
 			it.Title = oldTitle(base[len(m[0]):])
 			if sea >= 0 {
-				it.Season, it.Eps = sea, []int{atoi(m[2])}
+				it.Season, it.Eps, it.Loose = sea, []int{atoi(m[2])}, true
 			} else {
 				it.Abs = atoi(m[2])
 			}
