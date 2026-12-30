@@ -10,6 +10,7 @@
 - `lift.go` moves episodes out of folders of their own and removes those folders.
 - `folders.go` renames season folders to match the episodes inside.
 - `guess.go` names a file from its own name when no site has a match.
+- `counted.go` handles shows numbered straight through, such as 019 in the Season 2 folder.
 - `bytitle.go` numbers a file by its title when the number in its name disagrees.
 - `rename.go` plans, renames and undoes. It never replaces an existing file.
 - `youtube.go` lists and downloads with yt-dlp. `ytseasons.go` numbers a show by its season playlists. `owned.go` checks your media folders for videos you already have.
