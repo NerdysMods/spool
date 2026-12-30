@@ -138,7 +138,12 @@ func (x *titleIndex) placeOne(it Item, all []Episode) Placed {
 	}
 	p := Placed{Eps: t, Moved: true}
 	if s := t[0].Season; s != it.Season && s != 0 {
-		p.Doubt = fmt.Sprintf("Its title is in another season of this list, as %s", code(t))
+		if n := it.Eps; it.Loose && len(n) == 1 && len(t) == 1 && nth(all, n[0]) == code(t) {
+			// "048" in the season 3 folder, where the show's 48th episode has this very title.
+			p.Why = fmt.Sprintf("Its title and its number, %d counting from the start of the show, both say %s", n[0], code(t))
+		} else {
+			p.Doubt = fmt.Sprintf("Its title is in another season of this list, as %s", code(t))
+		}
 	}
 	return p
 }
@@ -192,7 +197,9 @@ func fillGaps(rows []Row, group string, all []Episode, at map[string]Placed, tak
 				break
 			}
 			p = Placed{Eps: []Episode{e}, Moved: true}
-			if after != nil && after.Number == e.Number+1 {
+			if own := strings.Fields(r.Title); len(own) > 1 && titleDoubt(r.Title, p.Eps, all) != "" {
+				p.Doubt = fmt.Sprintf("The number after \u201c%s\u201d is %s, but this list calls that \u201c%s\u201d", before.Title, is, e.Title)
+			} else if after != nil && after.Number == e.Number+1 {
 				p.Why = fmt.Sprintf("The only episode between your \u201c%s\u201d and \u201c%s\u201d", before.Title, after.Title)
 				taken[is] = r.Name
 			} else {

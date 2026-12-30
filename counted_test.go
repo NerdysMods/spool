@@ -129,3 +129,19 @@ func TestAniDBQuotes(t *testing.T) {
 		t.Error("quotes")
 	}
 }
+
+// One file left in the wrong season's folder, when the rest have their names already.
+func TestCountedStray(t *testing.T) {
+	all := split(16, 24, 7, 17)
+	all[47].Title, all[7].Title = "The Shadow Dragons", "Early Days"
+	x := indexTitles("Show", all)
+	stray := parse("[A] Show - 048 - The Shadow Dragons.mkv", []string{"S03", "Show"})
+	if p := x.place(stray, all); p.Doubt != "" || p.Eps == nil || code(p.Eps) != "S04E01" || p.Why == "" {
+		t.Errorf("%+v", p)
+	}
+	// Its number says something else, so somebody should look.
+	stray = parse("[A] Show - 005 - The Shadow Dragons.mkv", []string{"S03", "Show"})
+	if p := x.place(stray, all); p.Doubt == "" {
+		t.Errorf("%+v", p)
+	}
+}

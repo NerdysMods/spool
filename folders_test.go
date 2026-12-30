@@ -27,7 +27,7 @@ func TestPlanFolders(t *testing.T) {
 	os.MkdirAll(filepath.Join(show, "S09"), 0o755)
 	in := func(d string, seasons ...int) (out []SeasonFile) {
 		for _, s := range seasons {
-			out = append(out, SeasonFile{filepath.Join(show, d), "Survivor", s})
+			out = append(out, SeasonFile{Dir: filepath.Join(show, d), Show: "Survivor", Season: s})
 		}
 		return
 	}
@@ -41,9 +41,9 @@ func TestPlanFolders(t *testing.T) {
 	fs = append(fs, in("Season 10", 10)...)
 	fs = append(fs, in("Extras", 5)...)
 	fs = append(fs, in("Specials", 0)...)
-	fs = append(fs, SeasonFile{filepath.Join(root, "Cops.S05.720p"), "Cops", 5}, SeasonFile{show, "Survivor", 1})
+	fs = append(fs, SeasonFile{Dir: filepath.Join(root, "Cops.S05.720p"), Show: "Cops", Season: 5}, SeasonFile{Dir: show, Show: "Survivor", Season: 1})
 	got := map[string]string{}
-	for _, f := range planFolders(fs, "S{s00}") {
+	for _, f := range planFolders(fs, "S{s00}", "") {
 		got[filepath.Base(f.From)] = strings.TrimPrefix(f.To, show+"/") + "|" + f.Note
 	}
 	want := map[string]string{"S03. Survivor Africa 2001": "S03|", "Survivor.s22.720p-CRR": "S22|", "S08. Survivor All-Stars 2004": "|Has episodes", "S09. Survivor Vanuatu": "|There's already", "S10. Survivor Palau": "|Two of your", "Season 10": "|Two of your", "Cops.S05.720p": "|It isn't inside"}
@@ -76,10 +76,10 @@ func TestFolderRenameAndUndo(t *testing.T) {
 		t.Fatal("not renamed", b2, b3)
 	}
 	// The oldest by itself still finds its file in the renamed folder.
-	if back, err := undo(b1.ID, no); err != nil || back.Moves[0].Error != "" || read(filepath.Join(last, "a.avi")) != "A" {
+	if back, err := undo(b1.ID, nil, no); err != nil || back.Moves[0].Error != "" || read(filepath.Join(last, "a.avi")) != "A" {
 		t.Fatal(back, err)
 	}
-	back, err := undoAll([]string{b2.ID, b3.ID}, no)
+	back, err := undoAll([]string{b2.ID, b3.ID}, nil, no)
 	if err != nil || len(back.Folders) != 2 || read(filepath.Join(old, "a.avi")) != "A" || read(filepath.Join(old, "b.avi")) != "B" {
 		t.Fatal(back, err)
 	}

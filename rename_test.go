@@ -43,7 +43,7 @@ func planned(t *testing.T, root, mode string) []Planned {
 	q := PlanRequest{Picks: map[string]Candidate{"show:firefly": {ID: 7, Name: "Firefly", Year: 2002}}, Mode: mode, Library: filepath.Join(root, "lib"),
 		Show: cfg.ShowFmt, Movie: cfg.MovieFmt}
 	if mode == "folders" {
-		q.Show, q.Movie = cfg.ShowTree, cfg.MovieTree
+		q.Show, q.Movie = "{n} ({y})/Season {s00}/{n} ({y}) - {s00e00} - {t}", cfg.MovieTree
 	}
 	for _, it := range items {
 		q.Rows = append(q.Rows, Row{Item: it})
@@ -90,7 +90,7 @@ func TestRenameAndUndo(t *testing.T) {
 		if read(filepath.Join(dir, pre+" - S01E09.mkv")) != "nine" { // not in the list, so a best guess
 			t.Error("an episode the list doesn't have should keep its own number")
 		}
-		if _, err := undo(b.ID, func(_, _ int) {}); err != nil {
+		if _, err := undo(b.ID, nil, func(_, _ int) {}); err != nil {
 			t.Fatal(err)
 		}
 		if read(filepath.Join(src, "firefly 1x02.mkv")) != "two" || read(filepath.Join(src, "Firefly.S01E09.mkv")) != "nine" || read(filepath.Join(src, "Firefly.S01E01.en.srt")) != "sub" {
@@ -99,7 +99,7 @@ func TestRenameAndUndo(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "lib")); err == nil {
 			t.Error("undo left empty folders")
 		}
-		if _, err := undo(b.ID, func(_, _ int) {}); err == nil {
+		if _, err := undo(b.ID, nil, func(_, _ int) {}); err == nil {
 			t.Error("second undo allowed")
 		}
 	}
@@ -172,7 +172,7 @@ func TestUndoSeveral(t *testing.T) {
 		time.Sleep(3 * time.Millisecond)
 	}
 	last := [2]int{}
-	back, err := undoAll(ids, func(d, n int) { last = [2]int{d, n} })
+	back, err := undoAll(ids, nil, func(d, n int) { last = [2]int{d, n} })
 	if err != nil || len(back.Moves) != 3 || read(at("a.mkv")) != "1" || read(at("x.mkv")) != "2" || last != [2]int{3, 3} {
 		t.Error(err, back, last)
 	}

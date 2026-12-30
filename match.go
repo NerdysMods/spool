@@ -18,13 +18,14 @@ type Fit struct {
 	Moved int `json:"moved"` // of those, how many have another number there
 	Named int `json:"named"` // files that have a title
 	Doubt int `json:"doubt"` // files whose own title says otherwise
+	whole int // files, if every season they're from is complete
 	home  int // files already in the right season's folder
 }
 
-// compare puts the better fit first. When two lists have the same files, the one whose
-// seasons match your folders wins.
+// compare puts the better fit first. When two lists have the same files, the one they
+// make a complete set of wins, then the one whose seasons match your folders.
 func (f Fit) compare(g Fit) int {
-	return cmp.Or(g.score()-f.score(), g.home-f.home)
+	return cmp.Or(g.score()-f.score(), g.whole-f.whole, g.home-f.home)
 }
 
 func (f Fit) score() int { return f.Found + 2*f.Agree - f.Moved - 3*f.Doubt }
@@ -124,7 +125,7 @@ func matchShow(ctx context.Context, name string, year int, items []Item) (Match,
 
 func fit(c Candidate, eps []Episode, items []Item) Fit {
 	f := Fit{Candidate: c, Total: len(items)}
-	x := indexTitles(c.Name, eps)
+	x, have := indexTitles(c.Name, eps), map[[2]int]bool{}
 	for _, it := range counted(items, eps) {
 		if it.Title != "" {
 			f.Named++
@@ -134,6 +135,9 @@ func fit(c Candidate, eps []Episode, items []Item) Fit {
 			continue
 		}
 		f.Found++
+		for _, e := range p.Eps {
+			have[[2]int{e.Season, e.Number}] = true
+		}
 		if it.Season == p.Eps[0].Season {
 			f.home++
 		}
@@ -149,5 +153,6 @@ func fit(c Candidate, eps []Episode, items []Item) Fit {
 			f.Moved++
 		}
 	}
+	f.whole = setOf(have, eps).whole
 	return f
 }

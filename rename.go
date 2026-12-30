@@ -205,17 +205,19 @@ type Row struct {
 }
 
 type PlanRequest struct {
-	Keep    map[string]string    `json:"keep"`  // of two copies wanting one name, the one to keep
-	Lift    bool                 `json:"lift"`  // take episodes out of folders of their own
-	Shelf   string               `json:"shelf"` // how season folders are named, for one that has to be made
-	Rows    []Row                `json:"rows"`
-	Picks   map[string]Candidate `json:"picks"`
-	Mode    string               `json:"mode"`
-	Library string               `json:"library"`
-	Show    string               `json:"show"`
-	Movie   string               `json:"movie"`
-	Music   string               `json:"music"`
-	Saved   bool                 `json:"saved"` // only use what FileBot saved in the files
+	Keep     map[string]string    `json:"keep"`  // of two copies wanting one name, the one to keep
+	Lift     bool                 `json:"lift"`  // take episodes out of folders of their own
+	Shelf    string               `json:"shelf"` // how season folders are named, for one that has to be made
+	Rows     []Row                `json:"rows"`
+	Picks    map[string]Candidate `json:"picks"`
+	Mode     string               `json:"mode"`
+	Library  string               `json:"library"`
+	Show     string               `json:"show"`
+	Movie    string               `json:"movie"`
+	Music    string               `json:"music"`
+	Saved    bool                 `json:"saved"`    // only use what FileBot saved in the files
+	MovieDir string               `json:"movieDir"` // how a movie's own folder is named, empty to leave them
+	sets     map[string]Set       // filled in for each show, if not nil
 }
 
 type Planned struct {
@@ -312,10 +314,14 @@ func values(it Item, c Candidate, eps []Episode) map[string]string {
 		return v
 	}
 	s, var1 := eps[0].Season, []string{}
+	run := len(eps) > 2 // three or more in a row are written as the first and last
+	for i, e := range eps {
+		run = run && e.Season == s && e.Number == eps[0].Number+i
+	}
 	code := fmt.Sprintf("S%02dE%02d", s, eps[0].Number)
 	x := fmt.Sprintf("%dx%02d", s, eps[0].Number)
 	for i, e := range eps {
-		if i > 0 {
+		if i > 0 && (!run || i == len(eps)-1) {
 			code += fmt.Sprintf("-E%02d", e.Number)
 			x += fmt.Sprintf("-%02d", e.Number)
 		}
@@ -325,14 +331,31 @@ func values(it Item, c Candidate, eps []Episode) map[string]string {
 	v["e"], v["e00"] = fmt.Sprint(eps[0].Number), fmt.Sprintf("%02d", eps[0].Number)
 	v["s00e00"], v["sxe"], v["date"] = code, x, eps[0].Date
 	v["t"] = strings.Join(var1, " & ")
+	if len(eps) > 3 && it.Title != "" { // a dozen titles don't fit in a filename
+		v["t"] = it.Title
+	}
 	return v
 }
 
 func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
+	out, _, err := planAll(ctx, q)
+	return out, err
+}
+
+// planAll also gives the movie folders that need a new name.
+func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 	out := make([]Planned, len(q.Rows))
 	guides := map[string][]Episode{}
 	byName := map[string]map[string][]Episode{} // for YouTube playlists: group, then file
 	shelf := shelves{style: q.Shelf}
+	mv := movieFolders{style: q.MovieDir, own: map[string]bool{}, ren: map[string]string{}, in: map[string][]os.DirEntry{}}
+	if q.MovieDir != "" && q.Mode != "folders" {
+		mv.readAhead(q.Rows)
+	}
+	quality := map[string]string{}
+	if strings.Contains(q.Movie, "{quality}") {
+		quality = movieQualities(ctx, q.Rows)
+	}
 	placed, taken := map[string]map[string]Placed{}, map[string]map[string]string{}
 	tagged := q.Rows
 	q.Rows = dropTags(q.Rows)
@@ -385,7 +408,7 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			if guides[id] == nil {
 				eps, err := episodes(ctx, c)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				guides[id] = eps
 			}
@@ -409,6 +432,15 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			}
 			if placed[r.Group] == nil {
 				placed[r.Group], taken[r.Group] = placeAll(q.Rows, r.Group, c, guides[id])
+				if q.sets != nil {
+					have := map[[2]int]bool{}
+					for _, at := range placed[r.Group] {
+						for _, e := range at.Eps {
+							have[[2]int{e.Season, e.Number}] = true
+						}
+					}
+					q.sets[r.Group] = setOf(have, guides[id])
+				}
 			}
 			at := placed[r.Group][r.Path]
 			unlisted := "Not in the " + c.Name + " episode list"
@@ -435,6 +467,7 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 				calm = fmt.Sprintf("Best guess from the file's name. This list calls %s \u201c%s\u201d", code(at.Eps), values(r.Item, c, at.Eps)["t"])
 			default:
 				v, p.Note, p.Moved = values(r.Item, c, at.Eps), at.Doubt, at.Moved
+				v["t"] = unstarred(v["t"], tagged[i].Title)
 				p.Is = code(at.Eps)
 				if n, ok := folderSeason(here, c.Name); q.Lift && ok && at.Moved && p.Note != "" && n == at.Eps[0].Season && taken[r.Group][p.Is] == "" {
 					// Its title is in the season of the folder it's in, so only its number is off.
@@ -449,6 +482,9 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			if !picked {
 				p.Guess, calm = true, "Best guess from the file's name"
 			}
+		case r.Kind == "extra":
+			p.Status = "extra"
+			continue
 		default:
 			p.Status, p.Note = "unknown", "Couldn't tell what this is. Type the name you want."
 			if r.Season >= 0 {
@@ -457,21 +493,30 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			continue
 		}
 		if v != nil {
+			if r.Kind == "show" {
+				keepCount(tagged[i].Item, v)
+			}
 			if v["s"] != "" {
 				p.Season = atoi(v["s"])
 			}
 			root := here
+			if pattern == q.Movie && v["s"] == "" && (r.Kind == "movie" || r.Known != nil && r.Known.Kind == "movie") {
+				v["quality"] = quality[r.Path]
+				if q.Mode != "folders" && q.MovieDir != "" {
+					root = mv.place(r, movieName(r, c), v)
+				}
+			}
 			if q.Mode == "folders" {
 				root = q.Library
 				if !filepath.IsAbs(root) {
-					return nil, errors.New("Choose the library folder to sort into")
+					return nil, nil, errors.New("Choose the library folder to sort into")
 				}
 			} else if i := strings.LastIndexAny(pattern, `/\`); i >= 0 {
 				pattern = pattern[i+1:]
 			}
 			name := fill(pattern, v)
 			if name == "" {
-				return nil, errors.New("The naming pattern gives an empty name")
+				return nil, nil, errors.New("The naming pattern gives an empty name")
 			}
 			p.To = filepath.Join(root, name+r.Ext)
 		}
@@ -484,6 +529,9 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 			}
 		}
 		p.Rel = filepath.Base(p.To)
+		if r.Kind == "movie" && filepath.Dir(p.To) != r.Dir && r.NewName == "" {
+			p.Rel = filepath.Join(filepath.Base(filepath.Dir(p.To)), p.Rel) // it gets a folder
+		}
 		if q.Mode == "folders" && r.NewName == "" {
 			p.Rel, _ = filepath.Rel(q.Library, p.To)
 		}
@@ -496,6 +544,9 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 		}
 		if here != r.Dir || shelved != "" {
 			move := "Moves into " + filepath.Base(cmp.Or(shelved, here))
+			if shelved != "" {
+				move = fmt.Sprintf("Moves from %s to %s", filepath.Base(here), filepath.Base(shelved))
+			}
 			if here != r.Dir {
 				move += ", and its old folder goes away"
 			}
@@ -511,7 +562,7 @@ func plan(ctx context.Context, q PlanRequest) ([]Planned, error) {
 	pairUp(q, out)
 	bringAlong(q, out)
 	checkClashes(out)
-	return out, nil
+	return out, mv.renames(), nil
 }
 
 // checkClashes lists each target folder once, instead of asking the drive about every file.
@@ -528,7 +579,9 @@ func checkClashes(ps []Planned) {
 	for d := range dirs {
 		names = append(names, d)
 	}
+	step := steps("Checking for names already in use", len(names))
 	each(len(names), 16, func(i int) {
+		defer step()
 		m := map[string]bool{}
 		if l, err := os.ReadDir(names[i]); err == nil {
 			for _, e := range l {
@@ -573,10 +626,12 @@ func each(n, par int, f func(int)) {
 }
 
 type Move struct {
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Error string `json:"error,omitempty"`
-	Aside bool   `json:"aside,omitempty"` // a copy that isn't kept, moved out of the way first
+	From  string   `json:"from"`
+	To    string   `json:"to"`
+	Error string   `json:"error,omitempty"`
+	Aside bool     `json:"aside,omitempty"` // a copy that isn't kept, moved out of the way first
+	Names []string `json:"names,omitempty"` // what moved up, for a folder that went into the one around it
+	Show  string   `json:"show,omitempty"`  // the show or folder it was in, only filled in for History
 }
 
 type Batch struct {
@@ -609,6 +664,7 @@ func moveAll(moves []Move, progress func(int)) (dirs []string) {
 			os.MkdirAll(d, 0o755)
 		}
 		mu.Unlock()
+		nowOn(m.To)
 		if err := moveFile(m.From, m.To); err != nil {
 			m.Error = plain(err)
 		}
@@ -709,7 +765,10 @@ type PutBack struct {
 	Folders []Move `json:"folders"`
 }
 
-func undo(id string, progress func(done, total int)) (PutBack, error) {
+// undo puts a rename back. With only, just the shows in those folders, and the rest of it
+// can still be undone later.
+func undo(id string, only []string, progress func(done, total int)) (PutBack, error) {
+	in := func(p string) bool { return only == nil || slices.Contains(only, showDir(p)) }
 	out := PutBack{Moves: []Move{}, Folders: []Move{}}
 	b, err := loadBatch(id)
 	if err != nil {
@@ -723,10 +782,13 @@ func undo(id string, progress func(done, total int)) (PutBack, error) {
 	// Folders first, so the files are back where the record says they were.
 	for i := len(b.Folders) - 1; i >= 0; i-- {
 		f := &b.Folders[i]
-		if f.Error != "" {
+		if f.Error != "" || only != nil && !slices.Contains(only, folderShow(f.From)) {
 			continue
 		}
-		m := []Move{{From: nowAt(f.To, later), To: f.From}}
+		m := []Move{{From: nowAt(f.To, later), To: f.From, Names: f.Names}}
+		if filepath.Dir(f.To) == filepath.Dir(f.From) { // the folder around it may have changed since
+			m[0].To = filepath.Join(filepath.Dir(m[0].From), filepath.Base(f.From))
+		}
 		moveFolders(m, func() {})
 		if m[0].Error != "" {
 			writeJSON(file, b)
@@ -735,11 +797,12 @@ func undo(id string, progress func(done, total int)) (PutBack, error) {
 		}
 		f.Error = "undone"
 		out.Folders = append(out.Folders, m[0])
+		renamedSince(id, m[0])
 	}
 	keepUp(out.Folders)
 	var idx []int
 	for i, m := range b.Moves {
-		if m.Error == "" {
+		if m.Error == "" && in(m.From) {
 			out.Moves = append(out.Moves, Move{From: nowAt(m.To, later), To: nowAt(m.From, later), Aside: m.Aside})
 			idx = append(idx, i)
 		}
@@ -750,29 +813,29 @@ func undo(id string, progress func(done, total int)) (PutBack, error) {
 	}
 	moveAll(back[k:], func(n int) { progress(n, len(back)) }) // the copy that was kept gives up the name first
 	moveAll(back[:k], func(n int) { progress(len(back)-k+n, len(back)) })
-	left := 0
 	for j, m := range back {
 		if m.Error == "" {
 			b.Moves[idx[j]].Error = "undone"
-		} else {
-			left++
 		}
 	}
 	for i := range b.Gone {
-		b.Gone[i].restore(later)
+		if in(b.Gone[i].Dir) {
+			b.Gone[i].restore(later)
+		}
 	}
-	b.Undone = left == 0
+	there := func(m Move) bool { return m.Error == "" }
+	b.Undone = !slices.ContainsFunc(b.Moves, there) && !slices.ContainsFunc(b.Folders, there)
 	// Only folders this batch made, and only if empty: Remove refuses otherwise.
 	sort.Slice(b.Dirs, func(i, j int) bool { return len(b.Dirs[i]) > len(b.Dirs[j]) })
 	for _, d := range b.Dirs {
-		os.Remove(d)
+		os.Remove(nowAt(d, later))
 	}
 	return out, writeJSON(file, b)
 }
 
 // undoAll undoes several batches, newest first, so files renamed more than once
 // step back through each name in turn.
-func undoAll(ids []string, progress func(done, total int)) (PutBack, error) {
+func undoAll(ids []string, only map[string][]string, progress func(done, total int)) (PutBack, error) {
 	all := PutBack{Moves: []Move{}, Folders: []Move{}}
 	ids = slices.Clone(ids)
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(b, a) })
@@ -784,14 +847,14 @@ func undoAll(ids []string, progress func(done, total int)) (PutBack, error) {
 			return all, err
 		}
 		for _, m := range b.Moves {
-			if m.Error == "" {
+			if m.Error == "" && (only[id] == nil || slices.Contains(only[id], showDir(m.From))) {
 				total++
 			}
 		}
 	}
 	before := 0
 	for _, id := range ids {
-		back, err := undo(id, func(n, _ int) { progress(before+n, total) })
+		back, err := undo(id, only[id], func(n, _ int) { progress(before+n, total) })
 		all.Moves, all.Folders = append(all.Moves, back.Moves...), append(all.Folders, back.Folders...)
 		if err != nil {
 			return all, err
@@ -806,10 +869,49 @@ func history() []Batch {
 	l, _ := os.ReadDir(historyDir())
 	for i := len(l) - 1; i >= 0 && len(out) < 200; i-- {
 		if id, ok := strings.CutSuffix(l[i].Name(), ".json"); ok {
-			if b, err := loadBatch(id); err == nil {
+			if b, err := loadBatch(id); err == nil && len(b.Moves)+len(b.Folders) > 0 {
+				for i := range b.Moves {
+					b.Moves[i].Show = showDir(b.Moves[i].From)
+				}
+				for i := range b.Folders {
+					b.Folders[i].Show = folderShow(b.Folders[i].From)
+				}
 				out = append(out, b)
 			}
 		}
 	}
 	return out
+}
+
+// showDir is the show's own folder around a file or season folder, or just the folder a
+// file was in if it wasn't part of a show's folders. History can be undone by these.
+func showDir(p string) string {
+	dir, top := p, ""
+	for i := 0; i < 6 && filepath.Dir(dir) != dir; i++ {
+		if ownSeason(dir) {
+			top = filepath.Dir(dir)
+		}
+		dir = filepath.Dir(dir)
+	}
+	if top == "" {
+		if top = filepath.Dir(p); reExtraDir.MatchString(filepath.Base(top)) || rePlexDir.MatchString(filepath.Base(top)) {
+			top = filepath.Dir(top)
+		}
+	}
+	if doubled(p) {
+		top = p
+	}
+	if doubled(top) {
+		top = filepath.Dir(top)
+	}
+	return top
+}
+
+// folderShow is showDir for a folder that was renamed: a season folder belongs to the show
+// around it, and a show's or movie's own folder to itself.
+func folderShow(dir string) string {
+	if ownSeason(dir) || doubled(dir) {
+		return showDir(dir)
+	}
+	return dir
 }

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -13,9 +15,10 @@ import (
 // called just "English.srt" or kept in a Subs folder, and .nfo and .txt files.
 
 var (
-	reSubs = regexp.MustCompile(`(?i)^(?:subs?|subtitles?|captions?)$`)
-	along  = set("nfo txt")
-	spoke  = map[string]string{"english": "en", "spanish": "es", "french": "fr", "german": "de", "italian": "it", "portuguese": "pt", "dutch": "nl", "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi", "polish": "pl", "russian": "ru", "japanese": "ja", "korean": "ko", "chinese": "zh", "arabic": "ar", "hebrew": "he", "hindi": "hi", "turkish": "tr", "czech": "cs", "greek": "el", "hungarian": "hu", "romanian": "ro", "ukrainian": "uk", "vietnamese": "vi", "thai": "th", "indonesian": "id"}
+	reSubs    = regexp.MustCompile(`(?i)^(?:subs?|subtitles?|captions?)$`)
+	reNotWord = regexp.MustCompile(`[^\pL]+`)
+	along     = set("nfo txt")
+	spoke     = map[string]string{"english": "en", "spanish": "es", "french": "fr", "german": "de", "italian": "it", "portuguese": "pt", "dutch": "nl", "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi", "polish": "pl", "russian": "ru", "japanese": "ja", "korean": "ko", "chinese": "zh", "arabic": "ar", "hebrew": "he", "hindi": "hi", "turkish": "tr", "czech": "cs", "greek": "el", "hungarian": "hu", "romanian": "ro", "ukrainian": "uk", "vietnamese": "vi", "thai": "th", "indonesian": "id", "lithuanian": "lt", "latvian": "lv", "estonian": "et", "bulgarian": "bg", "croatian": "hr", "serbian": "sr", "slovak": "sk", "slovenian": "sl", "icelandic": "is", "malay": "ms", "persian": "fa", "tamil": "ta", "telugu": "te", "catalan": "ca"}
 )
 
 func isSub(name string) bool {
@@ -47,21 +50,84 @@ func caption(it Item, dirs []string) Item {
 	}
 	base, ext := splitExt(it.Name)
 	if strings.Count(ext, ".") == 1 { // no language read yet
-		lang, more := "", ""
-		for _, w := range regexp.MustCompile(`[^\pL]+`).Split(strings.ToLower(base), -1) {
-			switch {
-			case w == "sdh" || w == "forced":
-				more = "." + w
-			case spoke[w] != "":
-				lang = "." + spoke[w]
-			case w == strings.ToLower(base) && langs[w]:
-				lang = "." + w
-			}
-		}
-		ext = lang + more + ext
+		ext = spokenIn(base, "") + ext
 	}
 	ep.Name, ep.Ext, ep.Title = it.Name, ext, ""
 	return ep
+}
+
+// spokenIn reads the language of a caption called "2_English" or "eng", leaving out the
+// words of its movie's title. It gives what goes before ".srt", such as ".en.sdh".
+func spokenIn(base, title string) string {
+	lang, more := "", ""
+	var words []string
+	skip := strings.Fields(strings.ToLower(tidy(title)))
+	for _, w := range reNotWord.Split(strings.ToLower(base), -1) {
+		if w != "" && !slices.Contains(skip, w) {
+			words = append(words, w)
+		}
+	}
+	for _, w := range words {
+		switch {
+		case w == "sdh" || w == "cc" || w == "forced":
+			more = "." + w
+		case spoke[w] != "":
+			lang = "." + spoke[w]
+		}
+	}
+	words = slices.DeleteFunc(words, func(w string) bool { return "."+w == more })
+	if lang == "" && len(words) == 1 && (langs[words[0]] || moreLangs[words[0]]) {
+		lang = "." + words[0]
+	}
+	return lang + more
+}
+
+// movieCaptions gives a movie every caption in its folder or its Subs folder, whatever
+// they're called, as long as it's the only movie there.
+func movieCaptions(items []Item) {
+	video, many := map[string]int{}, map[string]bool{}
+	for i, it := range items {
+		if it.Kind == "extra" || !isVideo(it.Name) {
+			continue
+		}
+		_, two := video[it.Dir]
+		video[it.Dir], many[it.Dir] = i, two || it.Kind != "movie"
+		if it.Root == it.Path && !two { // added by itself, so look at what else is there
+			n := 0
+			l, _ := os.ReadDir(it.Dir)
+			for _, e := range l {
+				if !e.IsDir() && isVideo(e.Name()) && !reSample.MatchString(e.Name()) {
+					n++
+				}
+			}
+			many[it.Dir] = many[it.Dir] || n > 1
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		if !isSub(it.Name) || it.Kind == "extra" || it.Kind == "show" {
+			continue
+		}
+		dir := it.Dir
+		for _, d := range []string{dir, filepath.Dir(dir)} {
+			if reSubs.MatchString(filepath.Base(d)) {
+				dir = filepath.Dir(d)
+			}
+		}
+		v, ok := video[dir]
+		if !ok || many[dir] {
+			continue
+		}
+		m := items[v]
+		same := it.Kind == "movie" && norm(it.Show) == norm(m.Show)
+		if it.Kind == "movie" && !same && it.Year > 0 && !alikeMovie(filepath.Base(dir), m.Show) {
+			continue // another movie's, loose in a shared folder
+		}
+		if base, ext := splitExt(it.Name); !same && strings.Count(ext, ".") == 1 {
+			it.Ext = spokenIn(base, m.Show) + ext
+		}
+		it.Kind, it.Show, it.Year, it.Group, it.Season, it.Of = "movie", m.Show, m.Year, m.Group, -1, m.Path
+	}
 }
 
 // home is the outermost folder made for a file's episode. Downloads often come with
@@ -99,13 +165,16 @@ func upTo(dir, top string) []string {
 // bringAlong names captions after their video, then adds the .nfo and .txt files.
 func bringAlong(q PlanRequest, out []Planned) {
 	key := func(r Row) string {
+		if r.Kind == "movie" {
+			return "movie|" + strings.ToLower(cmp.Or(r.Of, r.Path))
+		}
 		return strings.ToLower(fmt.Sprint(home(r.Dir), "|", r.Group, r.Season, r.Eps, r.Part))
 	}
 	video, inDir := map[string][]int{}, map[string]int{}
 	for i, r := range q.Rows {
 		if isVideo(r.Name) {
 			inDir[home(r.Dir)]++
-			if r.Kind == "show" && len(r.Eps) > 0 {
+			if r.Kind == "show" && len(r.Eps) > 0 || r.Kind == "movie" {
 				video[key(r)] = append(video[key(r)], i)
 			}
 		}
@@ -139,12 +208,12 @@ func bringAlong(q PlanRequest, out []Planned) {
 	for _, i := range append(subs, rest...) {
 		r := q.Rows[i]
 		v := video[key(r)]
-		if !isSub(r.Name) || r.Kind != "show" || len(r.Eps) == 0 || r.NewName != "" || len(v) != 1 || out[v[0]].To == "" {
+		if !isSub(r.Name) || r.Of == "" && (r.Kind != "show" || len(r.Eps) == 0) || r.NewName != "" || len(v) != 1 || out[v[0]].To == "" {
 			continue
 		}
 		from, p := out[v[0]], &out[i]
 		stem := strings.TrimSuffix(from.To, q.Rows[v[0]].Ext)
-		if q.Mode != "folders" && !q.Lift {
+		if q.Mode != "folders" && !q.Lift && r.Of == "" {
 			stem = filepath.Join(r.Dir, filepath.Base(stem))
 		}
 		to := free(stem, "", r.Ext)
@@ -157,6 +226,16 @@ func bringAlong(q PlanRequest, out []Planned) {
 			p.Rel, _ = filepath.Rel(q.Library, to)
 		}
 		p.Status, p.Note = "ready", "Goes with its episode"
+		if r.Of != "" {
+			p.Note = "Goes with its movie"
+			switch at := filepath.Dir(to); {
+			case q.Mode == "folders" || at == r.Dir:
+			case at == filepath.Dir(r.Of):
+				p.Note = "Moves out of " + filepath.Base(r.Dir) + ", next to its movie"
+			default:
+				p.Rel = filepath.Join(filepath.Base(at), p.Rel)
+			}
+		}
 		if from.Status == "doubt" {
 			p.Status, p.Note = "doubt", from.Note
 		}
@@ -180,7 +259,9 @@ func bringAlong(q PlanRequest, out []Planned) {
 		}
 	}
 	var mu sync.Mutex
+	step := steps("Looking for captions and notes", len(dirs))
 	each(len(dirs), 16, func(i int) {
+		defer step()
 		var names []string
 		l, _ := os.ReadDir(dirs[i])
 		for _, e := range l {

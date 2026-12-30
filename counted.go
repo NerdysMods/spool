@@ -68,3 +68,15 @@ func countsOn(items []Item, all []Episode) bool {
 		return it.Loose && it.Season > 1 && len(it.Eps) == 1 && !listed[[2]int{it.Season, it.Eps[0]}]
 	})
 }
+
+// nth gives the show's nth episode, counting through every season but the specials.
+func nth(all []Episode, n int) string {
+	for _, e := range all {
+		if e.Season > 0 && e.Number > 0 {
+			if n--; n == 0 {
+				return code([]Episode{e})
+			}
+		}
+	}
+	return ""
+}

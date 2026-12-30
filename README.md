@@ -9,29 +9,115 @@ Spool is new, so try it on a few files first. You can undo a rename from the His
 ## What it does
 
 - Matches files to episode lists and shows every new name before it changes anything.
-- Renames season folders, and moves episodes that are in the wrong season's folder.
+- Renames show and season folders, and moves episodes that are in the wrong season's folder.
+- Gives each movie its own folder and puts the quality in its name.
+- Renames subtitles and `.nfo` files along with their episode or movie.
 - Handles anime numbered straight through, such as 019 in a Season 2 folder.
-- Renames captions and `.nfo` files along with their episode.
 - Compares two copies of an episode, keeps the better one, and moves the other to a folder you choose. It doesn't delete videos or replace existing files.
 - Downloads YouTube videos you have the right to download, and numbers them for Plex.
 
-## See it in action
+## New in 2.0
+
+Spool has a new black, gray and yellow look, and it's built for renaming a whole library.
+
+### Lots of shows at once
+
+Add as many folders as you like. Each show folds to one line that says what's left to do and what's missing. Rename them all, or open one and rename just that show.
+
+![Six shows, each on one line with what needs renaming and which episodes are missing](docs/shows.png)
+
+### A folder for every movie
+
+Each movie gets a folder with its title and year, and the quality goes in the file name. Collections stay together.
+
+![Four messy movie file names turned into tidy names, each in its own folder](docs/movies.png)
+
+### Names your way
+
+One window sets how folders and files are named, with an example of each. Pick a format or make your own.
+
+![The File and folder names window, with choices for shows, movies and music](docs/names.png)
+
+### Undo just one show
+
+Every rename is saved in History. Undo all of it, or only the part you want back.
+
+![The History tab with one part of a bigger rename ticked and ready to undo](docs/history.png)
+
+### More in 2.0
+
+Click one to see it.
+
+<details>
+<summary><b>See which episodes are missing</b></summary>
+
+Spool tells you when a season or a whole series is complete. If it isn't, the missing episodes show in yellow.
+
+![A show with five missing episodes listed in yellow](docs/missing.png)
+
+</details>
+
+<details>
+<summary><b>Extras stay with their show</b></summary>
+
+Trailers, deleted scenes, music and other extras stay in their folders and keep their names.
+
+![Four extras listed under their own folders](docs/extras.png)
+
+</details>
+
+<details>
+<summary><b>Subtitles find their movie</b></summary>
+
+If a folder has one movie, every subtitle in it goes with that movie, whatever it's called. Subtitles in a Subs folder move out next to the movie, and get their language in the name when Spool can tell what it is.
+
+![Three subtitles with odd names renamed to match their movie](docs/subtitles.png)
+
+</details>
+
+<details>
+<summary><b>Fixes a show folder inside another</b></summary>
+
+When a show sits in two folders with the same name, everything in the inner one moves up.
+
+![A show folder inside another of the same name, about to be fixed](docs/twofolders.png)
+
+</details>
+
+<details>
+<summary><b>Shows its progress</b></summary>
+
+Big jobs show how far along they are and which file is being renamed.
+
+![The progress bar partway through a rename](docs/progress.png)
+
+</details>
+
+<details>
+<summary><b>Files it can't name are kept apart</b></summary>
+
+Files that aren't part of a show or movie sit in their own box, by folder. They stay as they are unless you type a name.
+
+![Two home videos in their own box, each with a link to type a name](docs/unknown.png)
+
+</details>
+
+<details>
+<summary><b>YouTube videos you already have</b></summary>
+
+Videos you have move to their own tab, so the list only shows what is new.
+
+![The Already have tab with two videos in it](docs/have.png)
+
+</details>
+
+## More pictures
 
 ### Keeps the better copy
 
 When you have an episode twice, Spool checks the picture, length and sound. It keeps the better one and tells you why. You can always pick the other.
 
 ![Two copies of an episode compared, with the 1080p one kept over a bigger 720p file](docs/duplicates.png)
-
-### Sorts movies into their own folders
-
-![Four messy movie file names turned into tidy names, each in its own folder](docs/movies.png)
-
-### Undoes any rename
-
-Every rename is saved in History, so you can put files back later.
-
-![The History tab with one rename ticked and ready to undo](docs/history.png)
 
 ### Numbers YouTube shows by season
 

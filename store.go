@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -41,9 +42,11 @@ type Settings struct {
 	ShowFmt      string            `json:"showFmt"`
 	ShowTree     string            `json:"showTree"`
 	SeasonDirs   string            `json:"seasonDirs"` // how to name season folders, empty to leave them
+	ShowDirs     string            `json:"showDirs"`   // how to name a show's own folder, empty to leave it
 	View         string            `json:"view"`       // which files the rename list shows: all or rename
 	MovieFmt     string            `json:"movieFmt"`
 	MovieTree    string            `json:"movieTree"`
+	MovieDirs    string            `json:"movieDirs"` // how to name a movie's own folder, empty to leave them
 	TMDBKey      string            `json:"tmdbKey"`
 	TVDBKey      string            `json:"tvdbKey"`
 	TVDBPin      string            `json:"tvdbPin"`
@@ -77,11 +80,12 @@ func defaults() Settings {
 	return Settings{
 		Mode: "same", ShowSource: "auto", SeasonDirs: "S{s00}",
 		ShowFmt:     "{n} - {s00e00} - {t}",
-		ShowTree:    "{n} ({y})/Season {s00}/{n} ({y}) - {s00e00} - {t}",
-		MovieFmt:    "{n} ({y})",
+		ShowTree:    "{n}/S{s00}/{n} - {s00e00} - {t}",
+		MovieFmt:    "{n} ({y}) - {quality}",
+		MovieDirs:   "{n} ({y})",
 		MovieSource: "auto", AniDBVersion: "1",
 		MusicFmt: "{track} - {artist} - {t}", MusicTree: "Music/{albumartist}/{album} ({y})/{track} - {t}",
-		MovieTree: "{n} ({y})/{n} ({y})",
+		MovieTree: "{n} ({y})/{n} ({y}) - {quality}",
 		YTQuality: "1080", YTThumb: true, YTPause: true, YTPauseSecs: 7, Updates: true,
 		Channels: []Channel{}, Downloaded: []string{}, MediaFolders: []string{}, ShowLinks: map[string]string{},
 	}
@@ -91,6 +95,39 @@ func loadSettings() {
 	cfg = defaults()
 	if b, err := os.ReadFile(filepath.Join(dataDir, "settings.json")); err == nil {
 		json.Unmarshal(b, &cfg)
+		newDefaults(b, &cfg)
+	}
+}
+
+// useDefaults puts every choice back to how Spool comes. Keys, folders, channels and
+// history aren't choices, so they stay.
+func useDefaults(s *Settings) {
+	d := defaults()
+	s.Mode, s.View, s.ShowSource, s.MovieSource = d.Mode, d.View, d.ShowSource, d.MovieSource
+	s.ShowFmt, s.ShowTree, s.SeasonDirs, s.ShowDirs = d.ShowFmt, d.ShowTree, d.SeasonDirs, d.ShowDirs
+	s.MovieFmt, s.MovieTree, s.MovieDirs = d.MovieFmt, d.MovieTree, d.MovieDirs
+	s.MusicFmt, s.MusicTree = d.MusicFmt, d.MusicTree
+	s.YTQuality, s.YTThumb, s.YTSubs, s.YTPause, s.YTPauseSecs, s.Updates = d.YTQuality, d.YTThumb, d.YTSubs, d.YTPause, d.YTPauseSecs, d.Updates
+}
+
+// newDefaults moves settings saved before 1.5 to the new defaults, where they were still
+// on the old ones. Anything picked or typed by hand stays.
+func newDefaults(saved []byte, s *Settings) {
+	if strings.Contains(string(saved), `"movieDirs"`) {
+		return
+	}
+	d := defaults()
+	for _, x := range []struct {
+		now       *string
+		old, next string
+	}{
+		{&s.MovieFmt, "{n} ({y})", d.MovieFmt},
+		{&s.MovieTree, "{n} ({y})/{n} ({y})", d.MovieTree},
+		{&s.ShowTree, "{n} ({y})/Season {s00}/{n} ({y}) - {s00e00} - {t}", d.ShowTree},
+	} {
+		if *x.now == x.old {
+			*x.now = x.next
+		}
 	}
 }
 

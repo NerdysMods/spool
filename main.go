@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "1.2.1"
+const version = "2.0"
 
 //go:embed web
 var webFS embed.FS
@@ -70,8 +70,8 @@ func public(s Settings) map[string]any {
 	for _, c := range s.Channels {
 		chans = append(chans, map[string]any{"name": c.Name, "url": c.URL, "added": c.Added, "season": c.Season, "verified": c.Verified})
 	}
-	return map[string]any{"version": version, "updates": s.Updates, "newest": newestNow(), "lastFolder": s.LastFolder, "mode": s.Mode, "library": s.Library, "showFmt": s.ShowFmt, "showTree": s.ShowTree, "seasonDirs": s.SeasonDirs, "view": s.View,
-		"movieFmt": s.MovieFmt, "movieTree": s.MovieTree, "hasTmdb": s.TMDBKey != "", "mediaFolders": s.MediaFolders, "dupes": s.Dupes, "hasTvdb": s.TVDBKey != "", "hasOmdb": s.OMDbKey != "", "hasAcoustid": s.AcoustID != "", "hasAnidb": s.AniDBClient != "", "hasAcoustidUser": s.AcoustIDUser != "", "hasTvdbPin": s.TVDBPin != "",
+	return map[string]any{"version": version, "updates": s.Updates, "newest": newestNow(), "lastFolder": s.LastFolder, "mode": s.Mode, "library": s.Library, "showFmt": s.ShowFmt, "showTree": s.ShowTree, "seasonDirs": s.SeasonDirs, "showDirs": s.ShowDirs, "view": s.View,
+		"movieFmt": s.MovieFmt, "movieTree": s.MovieTree, "movieDirs": s.MovieDirs, "hasTmdb": s.TMDBKey != "", "mediaFolders": s.MediaFolders, "dupes": s.Dupes, "hasTvdb": s.TVDBKey != "", "hasOmdb": s.OMDbKey != "", "hasAcoustid": s.AcoustID != "", "hasAnidb": s.AniDBClient != "", "hasAcoustidUser": s.AcoustIDUser != "", "hasTvdbPin": s.TVDBPin != "",
 		"musicFmt": s.MusicFmt, "musicTree": s.MusicTree, "movieSource": s.MovieSource, "source": s.ShowSource, "sources": sources(), "ytFolder": s.YTFolder, "ytQuality": s.YTQuality,
 		"ytOK": s.YTOK, "ytThumb": s.YTThumb, "ytSubs": s.YTSubs, "ytPause": s.YTPause, "ytPauseSecs": s.YTPauseSecs, "channels": chans, "tools": toolsReady(), "jobs": jobList()}
 }
@@ -95,6 +95,10 @@ var routes = map[string]api{
 		})
 		return public(settings()), errors.Join(bad, err)
 	}),
+	"defaults": on(func(_ context.Context, _ none) (any, error) {
+		err := editSettings(useDefaults)
+		return public(settings()), err
+	}),
 	"pick": on(func(_ context.Context, q struct {
 		Title, Start string
 		Several      bool
@@ -106,6 +110,8 @@ var routes = map[string]api{
 	"scan": on(func(_ context.Context, q struct{ Paths []string }) (any, error) {
 		start := time.Now()
 		items, failed := scan(q.Paths)
+		markExtras(items)
+		movieCaptions(items)
 		if len(items) > 0 && len(q.Paths) > 0 {
 			editSettings(func(s *Settings) {
 				s.LastFolder = filepath.Dir(filepath.Clean(strings.Trim(strings.TrimSpace(q.Paths[0]), `"`)))
@@ -182,7 +188,11 @@ var routes = map[string]api{
 		time.AfterFunc(200*time.Millisecond, func() { os.Exit(0) }) // the lock is kept, so nothing new starts
 		return nil, nil
 	}),
-	"plan":  on(func(ctx context.Context, q PlanRequest) (any, error) { return plan(ctx, q) }),
+	"plan": on(func(ctx context.Context, q PlanRequest) (any, error) {
+		q.sets = map[string]Set{}
+		files, dirs, err := planAll(ctx, q)
+		return map[string]any{"files": files, "sets": q.sets, "dirs": dirs}, err
+	}),
 	"dupes": on(func(_ context.Context, q struct{ From string }) (any, error) { return dupesPlace(q.From), nil }),
 	"setdupes": on(func(_ context.Context, q struct{ Path string }) (any, error) {
 		err := setDupes(q.Path)
@@ -192,23 +202,30 @@ var routes = map[string]api{
 	"folders": on(func(_ context.Context, q struct {
 		Files []SeasonFile
 		Style string
+		Shows string // how the shows' own folders are named
 	}) (any, error) {
-		return planFolders(q.Files, q.Style), nil
+		return planFolders(q.Files, q.Style, q.Shows), nil
 	}),
 	"rename": on(func(_ context.Context, q struct{ Moves, Folders []Move }) (any, error) {
 		if !renameMu.TryLock() {
 			return nil, errors.New("A rename is already running")
 		}
 		defer renameMu.Unlock()
+		if len(q.Moves)+len(q.Folders) == 0 {
+			return nil, errors.New("There's nothing left to rename")
+		}
 		b, err := runBatch(q.Moves, q.Folders, progress())
 		return b, err
 	}),
-	"undo": on(func(_ context.Context, q struct{ IDs []string }) (any, error) {
+	"undo": on(func(_ context.Context, q struct {
+		IDs  []string
+		Only map[string][]string // for one rename, just these shows
+	}) (any, error) {
 		if !renameMu.TryLock() {
 			return nil, errors.New("A rename is already running")
 		}
 		defer renameMu.Unlock()
-		return undoAll(q.IDs, progress())
+		return undoAll(q.IDs, q.Only, progress())
 	}),
 	"history": on(func(_ context.Context, _ none) (any, error) { return history(), nil }),
 	"setup": on(func(_ context.Context, q struct{ Update bool }) (any, error) {
@@ -313,6 +330,36 @@ var routes = map[string]api{
 		}
 		return nil, errors.New("That folder can't be opened")
 	}),
+}
+
+// steps tells the window how far along one part of a longer job is. Each call to the
+// function it returns counts one more.
+func steps(say string, total int) func() {
+	var mu sync.Mutex
+	last, done := time.Now(), 0
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if done++; done == total || time.Since(last) > 80*time.Millisecond {
+			last = time.Now()
+			emit("step", map[string]any{"say": say, "done": done, "total": total})
+		}
+	}
+}
+
+var (
+	nowMu   sync.Mutex
+	nowLast time.Time
+)
+
+// nowOn tells the window which file or folder is being renamed, a few times a second.
+func nowOn(to string) {
+	nowMu.Lock()
+	defer nowMu.Unlock()
+	if time.Since(nowLast) > 90*time.Millisecond {
+		nowLast = time.Now()
+		emit("now", filepath.Base(to))
+	}
 }
 
 func progress() func(int, int) {

@@ -274,8 +274,9 @@ type Video struct {
 	URL      string  `json:"url"`
 	Duration float64 `json:"duration"`
 	Have     bool    `json:"have"`
-	Season   int     `json:"season"` // used only when Ep is set
-	Ep       int     `json:"ep"`     // 0 means number it by upload date
+	Season   int     `json:"season"`          // used only when Ep is set
+	Ep       int     `json:"ep"`              // 0 means number it by upload date
+	Aired    string  `json:"aired,omitempty"` // the exact day, when YouTube gives it
 }
 
 type Playlist struct {
@@ -515,6 +516,7 @@ func parseListing(raw []byte, link string) (Listing, error) {
 		Verified                           bool    `json:"channel_is_verified"`
 		Fans                               float64 `json:"channel_follower_count"`
 		Kind                               string  `json:"_type"`
+		Uploaded                           string  `json:"upload_date"`
 		Entries                            []json.RawMessage
 	}
 	var top entry
@@ -525,7 +527,11 @@ func parseListing(raw []byte, link string) (Listing, error) {
 	add := func(e entry) {
 		gone := e.Title == "[Private video]" || e.Title == "[Deleted video]" || e.Availability == "private" || e.Availability == "subscriber_only" || e.Availability == "premium_only"
 		if e.ID != "" && !gone && e.LiveStatus != "is_upcoming" && e.LiveStatus != "is_live" {
-			l.Videos = append(l.Videos, Video{ID: e.ID, Title: e.Title, URL: "https://www.youtube.com/watch?v=" + e.ID, Duration: e.Duration, Have: slices.Contains(have, e.ID)})
+			v := Video{ID: e.ID, Title: e.Title, URL: "https://www.youtube.com/watch?v=" + e.ID, Duration: e.Duration, Have: slices.Contains(have, e.ID)}
+			if d, err := time.Parse("20060102", e.Uploaded); err == nil {
+				v.Aired = d.Format(time.DateOnly)
+			}
+			l.Videos = append(l.Videos, v)
 		}
 	}
 	l.Name, l.Verified, l.Fans = top.Channel, top.Verified, int64(top.Fans)
@@ -934,6 +940,7 @@ type Guide struct {
 	Name   string            `json:"name"`
 	URL    string            `json:"url"`
 	Found  map[string][2]int `json:"found"` // video id: season, episode
+	Aired  map[string]string `json:"aired"` // video id: the day it came out
 }
 
 // guideFor looks the show up online and finds each video in its episode list by title.
@@ -963,6 +970,14 @@ func guideFor(ctx context.Context, show string, vids []Video) Guide {
 			}
 			g := Guide{Source: c.Source, Name: c.Name, URL: c.URL, Found: byTitle(show, vids, eps)}
 			if len(g.Found) > len(best.Found) {
+				g.Aired = map[string]string{}
+				for id, at := range g.Found {
+					for _, e := range eps {
+						if e.Season == at[0] && e.Number == at[1] && e.Date != "" {
+							g.Aired[id] = e.Date
+						}
+					}
+				}
 				best = g
 			}
 		}

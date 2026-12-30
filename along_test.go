@@ -79,7 +79,7 @@ func TestBringAlong(t *testing.T) {
 	if l, _ := os.ReadDir(s); len(l) != len(want) {
 		t.Error("folders left behind", l)
 	}
-	if _, err := undo(b.ID, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") {
+	if _, err := undo(b.ID, nil, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") {
 		t.Error("undo", err, files(root))
 	}
 }

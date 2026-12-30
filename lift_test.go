@@ -79,7 +79,7 @@ func TestLiftAndUndo(t *testing.T) {
 	if read(filepath.Join(now, "Survivor.S51E13.1080p-GRP", "info.nfo")) != "nfo13" || read(filepath.Join(now, "Survivor.S51E13.1080p-GRP", "sample.mkv")) != "sample" {
 		t.Error("a folder that stays must keep everything")
 	}
-	if _, err := undo(b.ID, no); err != nil {
+	if _, err := undo(b.ID, nil, no); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]string{ep("06", "Survivor.S51E06.1080p-GRP.mkv"): "6", ep("08", "info.nfo"): "nfo", ep("08", "Screens/one.jpg"): "jpg", ep("08", "Survivor.S51E08.1080p-GRP.mkv"): "8", ep("13", "info.nfo"): "nfo13", ep("13", "Survivor.S51E13.1080p-GRP.mkv"): "13"} {

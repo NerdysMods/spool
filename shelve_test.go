@@ -76,7 +76,7 @@ func TestShelve(t *testing.T) {
 	if read(filepath.Join(cops, "Season 37", "Cops - S37E21 - Folder Fun.mkv")) == "" || exists(filepath.Join(cops, "s36", "Cops.S37E21.720p-GRP")) || !exists(filepath.Join(cops, "S38")) {
 		t.Error("not moved", files(cops))
 	}
-	if _, err := undo(b.ID, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") || exists(filepath.Join(cops, "S38")) {
+	if _, err := undo(b.ID, nil, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") || exists(filepath.Join(cops, "S38")) {
 		t.Error("undo", err, files(root))
 	}
 	// Loose season folders could belong to any show, so nothing moves between them.

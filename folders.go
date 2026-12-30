@@ -17,6 +17,7 @@ type SeasonFile struct {
 	Dir    string `json:"dir"`
 	Show   string `json:"show"`
 	Season int    `json:"season"`
+	Year   int    `json:"year"`
 }
 
 type Folder struct {
@@ -52,7 +53,18 @@ func seasonMark(name string) (int, bool) {
 	return n, true
 }
 
-func planFolders(files []SeasonFile, style string) []Folder {
+// planFolders works out new names for season folders, then for the shows' own folders.
+func planFolders(files []SeasonFile, style, showStyle string) []Folder {
+	out := []Folder{}
+	if style != "" { // empty leaves season folders as they are
+		out = planSeasons(files, style)
+	}
+	// Outer folders come last, so what's inside has its name by then.
+	nested := planNested(files, out)
+	return append(append(out, nested...), planShows(files, showStyle, out, nested)...)
+}
+
+func planSeasons(files []SeasonFile, style string) []Folder {
 	seasons, show := map[string]map[int]bool{}, map[string]string{}
 	for _, f := range files {
 		if seasons[f.Dir] == nil {
@@ -111,9 +123,16 @@ func planFolders(files []SeasonFile, style string) []Folder {
 func moveFolders(fs []Move, step func()) {
 	for i := range fs {
 		f := &fs[i]
+		nowOn(f.To)
 		err := errors.New("not a folder next to the old one")
-		if filepath.IsAbs(f.From) && filepath.Dir(f.From) == filepath.Dir(f.To) {
+		switch {
+		case !filepath.IsAbs(f.From) || !filepath.IsAbs(f.To):
+		case filepath.Dir(f.From) == filepath.Dir(f.To):
 			err = renameDir(f.From, f.To)
+		case f.To == filepath.Dir(f.From):
+			err = moveUp(f)
+		case f.From == filepath.Dir(f.To):
+			err = moveDown(f)
 		}
 		if err != nil {
 			f.Error = plain(err)
@@ -128,6 +147,15 @@ func moveFolders(fs []Move, step func()) {
 // nowAt gives where a path is now, after these folders were renamed.
 func nowAt(p string, fs []Move) string {
 	for _, f := range fs {
+		if f.Error == "" && f.From == filepath.Dir(f.To) { // back down into the inner folder
+			for _, n := range f.Names {
+				if old := filepath.Join(f.From, n); len(p) >= len(old) && strings.EqualFold(p[:len(old)], old) && (len(p) == len(old) || os.IsPathSeparator(p[len(old)])) {
+					p = filepath.Join(f.To, n) + p[len(old):]
+					break
+				}
+			}
+			continue
+		}
 		if n := len(f.From); f.Error == "" && len(p) >= n && strings.EqualFold(p[:n], f.From) && (len(p) == n || os.IsPathSeparator(p[n])) {
 			p = f.To + p[n:]
 		}

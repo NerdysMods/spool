@@ -14,7 +14,7 @@ type Item struct {
 	Dir    string `json:"dir"`
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
-	Kind   string `json:"kind"` // show, movie, unknown
+	Kind   string `json:"kind"` // show, movie, music, extra or unknown
 	Show   string `json:"show"` // show or movie name as read from the file
 	Year   int    `json:"year"`
 	Season int    `json:"season"` // -1 when unknown
@@ -25,8 +25,10 @@ type Item struct {
 	Date   string `json:"date"`
 	Ext    string `json:"ext"` // includes subtitle language, e.g. ".en.srt"
 	Group  string `json:"group"`
-	Title  string `json:"title"` // episode title already in the name
-	Root   string `json:"root"`  // the folder it was added from
+	Title  string `json:"title"`          // episode title already in the name
+	Root   string `json:"root"`           // the folder it was added from
+	Home   string `json:"home,omitempty"` // for an extra, the folder of its show or movie
+	Of     string `json:"of,omitempty"`   // for a caption, the movie it goes with
 	Track  *Track `json:"track,omitempty"`
 	Known  *Known `json:"known,omitempty"`
 }
@@ -34,6 +36,17 @@ type Item struct {
 var videoExt = set("mkv mp4 avi m4v mov wmv ts m2ts mpg mpeg webm flv ogm divx vob")
 var subExt = set("srt ass ssa sub idx vtt smi")
 var langs = set("en eng es spa fr fre fra de ger deu it ita pt por pt-br nl dut nld sv swe no nor da dan fi fin pl pol ru rus ja jpn ko kor zh chi zho ar ara he heb hi hin tr tur cs cze ces el gre ell hu hun ro rum ron uk ukr vi vie th tha id ind forced sdh cc default")
+
+// moreLangs are less common. Some are words too ("cat", "may", "lit"), so they count as a
+// language only where the rest of the name shows it isn't written with dots for spaces.
+var moreLangs = set("bg bul hr hrv sr srp sk slk slo sl slv lt lit lv lav et est is isl ice sq sqi alb mk mkd mac bs bos ca cat eu eus baq gl glg cy cym wel ga gle af afr sw swa ms msa may tl tgl fil fa fas per ur urd bn ben ta tam te tel ml mal kn kan mr mar gu guj pa pan ne nep si sin km khm lo lao my mya bur mn mon ka kat geo hy hye arm az aze kk kaz uz uzb be bel la lat nb nob nn nno pob es-419 es-mx es-es pt-pt fr-ca en-gb en-us zh-cn zh-tw zh-hans zh-hant")
+
+var reCode = regexp.MustCompile(`[\s)\]]|\d[^.]*$`)
+
+func isLang(rest, w string) bool {
+	w = strings.ToLower(w)
+	return langs[w] || moreLangs[w] && (strings.Contains(w, "-") || reCode.MatchString(rest))
+}
 
 func set(s string) map[string]bool {
 	m := map[string]bool{}
@@ -58,7 +71,7 @@ var (
 	reLoneEp  = regexp.MustCompile(`(?i)^(?:episode|ep|e)?[\s._-]*(\d{1,3})(?:[\s._-]|$)`)
 	reSeasonD = regexp.MustCompile(`(?i)(?:^|[\s._-])(?:season|series|s)[\s._-]*(\d{1,4})(?:[\s._-]|$)`)
 	reOnlySea = regexp.MustCompile(`(?i)^(?:(?:season|series|s)[\s._-]*\d{1,4}|specials?|extras?|subs?|subtitles?|featurettes)$`)
-	reSpecial = regexp.MustCompile(`(?i)^specials?$`)
+	reSpecial = regexp.MustCompile(`(?i)^specials?(?:\s*[(\[][^)\]]*[)\]])?$`)
 	reYearEnd = regexp.MustCompile(`^(.+?)[\s(\[]+((?:19|20)\d\d)[\s)\]]*$`)
 	reYear    = regexp.MustCompile(`\b(?:19|20)\d\d\b`)
 	reJunk    = regexp.MustCompile(`(?i)(?:^|[\s._\[(-])(?:2160p|1440p|1080[pi]|720p|576p|480p|4k|uhd|blu-?ray|b[dr]-?rip|web-?dl|web-?rip|hdtv|dvd-?rip|dvd|remux|x26[45]|h[\s.]?26[45]|hevc|av1|xvid|10bit|hdr10?|proper|repack|complete|web[\s._-]+(?:h[\s.]?26[45]|x26[45])|nf[\s._-]+web|amzn|dsnp|hmax|pcok|atvp|dd[p+]?[257][\s.][01]|aac(?:[257][\s.][01])?|e?ac3|dts)(?:[\s._\])-]|$)`)
@@ -75,7 +88,7 @@ func splitExt(name string) (base, ext string) {
 	if subExt[strings.TrimPrefix(ext, ".")] {
 		for i := 0; i < 3; i++ {
 			j := strings.LastIndex(base, ".")
-			if j <= 0 || !langs[strings.ToLower(base[j+1:])] {
+			if j <= 0 || !isLang(base[:j], base[j+1:]) {
 				break
 			}
 			ext = strings.ToLower(base[j:]) + ext

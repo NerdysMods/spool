@@ -42,6 +42,7 @@ func TestGuessWithNoMatch(t *testing.T) {
 		"/a/survivor.s28e09e10.one.and.two.mkv":                          "Survivor - S28E09-E10 - One and Two.mkv",
 		"/b/the.daily.thing.2024.01.15.some.guest.720p.mkv":              "The Daily Thing - 2024-01-15 - Some Guest.mkv",
 		"/c/NCIS.S01E02.Episode.2.mkv":                                   "NCIS - S01E02.mkv",
+		"/c/Vegas.Strip.S01E00.Episode.100.ts":                           "Vegas Strip - S01E00 - Episode 100.ts",
 		"/d/Some Show/Season 3/05 - the big one.mkv":                     "Some Show - S03E05 - The Big One.mkv",
 		"/e/the.lost.film.1999.1080p.bluray.mkv":                         "The Lost Film (1999).mkv",
 	}
@@ -84,5 +85,51 @@ func TestNice(t *testing.T) {
 		if got := nice(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestUnstarred(t *testing.T) {
+	for _, c := range [][3]string{{"D*mn the Torpedoes!", "Damn the Torpedoes", "Damn the Torpedoes"}, {"D*mn the Torpedoes", "Another Title", "D*mn the Torpedoes"}, {"Plain", "Other", "Plain"}, {"D*mn", "", "D*mn"}} {
+		if got := unstarred(c[0], c[1]); got != c[2] {
+			t.Errorf("%s with %s: %s, want %s", c[0], c[1], got, c[2])
+		}
+	}
+	if !reSpecial.MatchString("Specials (2002-09)") || reSpecial.MatchString("Special Ops") {
+		t.Error("specials folder")
+	}
+}
+
+func TestManyEpisodesInOne(t *testing.T) {
+	var eps []Episode
+	for n := 1; n <= 12; n++ {
+		eps = append(eps, Episode{Season: 8, Number: n, Title: "A Long Enough Title"})
+	}
+	if v := values(Item{Title: "First - Last"}, Candidate{Name: "Show"}, eps); v["s00e00"] != "S08E01-E12" || v["t"] != "First - Last" {
+		t.Error(v)
+	}
+	if v := values(Item{Title: "x"}, Candidate{Name: "Show"}, eps[:2]); v["s00e00"] != "S08E01-E02" || v["t"] != "A Long Enough Title & A Long Enough Title" {
+		t.Error(v)
+	}
+	if v := values(Item{}, Candidate{Name: "Show"}, []Episode{eps[0], eps[1], eps[4]}); v["s00e00"] != "S08E01-E02-E05" {
+		t.Error(v)
+	}
+	if it := parse("Show - S08E01-E12 - First.mkv", nil); len(it.Eps) != 12 {
+		t.Error(it.Eps)
+	}
+}
+
+func TestGapWithItsOwnTitle(t *testing.T) {
+	all := []Episode{{Season: 7, Number: 25, Title: "Kelp Dance"}, {Season: 7, Number: 26, Title: "The Curse"}, {Season: 7, Number: 27, Title: "A Day Without Tears"}, {Season: 7, Number: 28, Title: "Summer Job"}}
+	row := func(n string) Row { return Row{Item: Item{Name: n, Path: n}} }
+	var rows []Row
+	for _, n := range []string{"Show - S07E26a - The Curse.mkv", "Show - S07E26b - Perfect Chemistry.mkv", "Show - S07E27 - Summer Job.mkv"} {
+		r := row(n)
+		r.Item = parse(n, nil)
+		r.Path = n
+		rows = append(rows, r)
+	}
+	at, _ := placeAll(rows, rows[0].Group, Candidate{Name: "Show"}, all)
+	if p := at[rows[1].Path]; p.Doubt == "" {
+		t.Errorf("a file with another title shouldn't take it: %+v", p)
 	}
 }

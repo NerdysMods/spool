@@ -105,7 +105,7 @@ func TestKeepBetter(t *testing.T) {
 			if again, _ := scan([]string{filepath.Join(root, "Media")}); len(again) != 2 {
 				t.Error("set-aside copies shouldn't be listed again", len(again))
 			}
-			if _, err := undo(b.ID, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") || exists(filepath.Join(root, "Media", asideName)) {
+			if _, err := undo(b.ID, nil, func(_, _ int) {}); err != nil || strings.Join(files(root), "\n") != strings.Join(before, "\n") || exists(filepath.Join(root, "Media", asideName)) {
 				t.Error("undo", err, files(root))
 			}
 		}
@@ -161,7 +161,7 @@ func TestDupesFolder(t *testing.T) {
 		t.Error("copies set aside shouldn't be listed", all)
 	}
 	setDupes("") // changing it later doesn't get in the way of undo
-	if _, err := undo(b.ID, func(_, _ int) {}); err != nil || read(ep) != "x" || !exists(mine) {
+	if _, err := undo(b.ID, nil, func(_, _ int) {}); err != nil || read(ep) != "x" || !exists(mine) {
 		t.Error("undo", err)
 	}
 	if setDupes("not a full path") == nil {

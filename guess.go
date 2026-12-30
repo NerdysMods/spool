@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -11,6 +12,7 @@ import (
 
 var (
 	reNoTitle = regexp.MustCompile(`^(?:episode |chapter )?\d*$`)
+	reCounted = regexp.MustCompile(`(?i)^(?:episode|chapter) (\d+)$`)
 	small     = set("a an and as at but by for from in nor of on or the to vs with")
 	capitals  = set("ii iii iv vi vii viii ix uk tv fbi cia csi ncis nyc dc bbc ufo")
 )
@@ -63,6 +65,14 @@ func dropTags(rows []Row) []Row {
 	return out
 }
 
+// keepCount keeps a title like "Episode 100" when it isn't the file's own number, since
+// it's the only thing that says which episode a special is.
+func keepCount(it Item, v map[string]string) {
+	if m := reCounted.FindStringSubmatch(it.Title); m != nil && v["t"] == "" && len(it.Eps) > 0 && !slices.Contains(it.Eps, atoi(m[1])) {
+		v["t"] = it.Title
+	}
+}
+
 // guess names an episode entirely from its filename.
 func guess(it Item) map[string]string {
 	v := ownNumbers(it, Candidate{})
@@ -74,4 +84,23 @@ func guess(it Item) map[string]string {
 		v["s00e00"], v["sxe"], v["date"] = n, n, it.Date
 	}
 	return v
+}
+
+// unstarred uses the file's own title when a list only hides a letter of it, as in "D*mn".
+// Windows doesn't allow the star in a name, so the letter would just be gone.
+func unstarred(list, own string) string {
+	if !strings.Contains(list, "*") || own == "" {
+		return list
+	}
+	var b strings.Builder
+	for _, part := range strings.SplitAfter(list, "*") {
+		b.WriteString(regexp.QuoteMeta(norm(part)))
+		if strings.HasSuffix(part, "*") {
+			b.WriteString(`\pL`)
+		}
+	}
+	if ok, _ := regexp.MatchString("^"+b.String()+"$", norm(own)); ok {
+		return own
+	}
+	return list
 }
