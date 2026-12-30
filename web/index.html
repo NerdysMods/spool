@@ -39,6 +39,12 @@
   </div>
   <ul id="folders" aria-label="Folders on the list" hidden></ul>
   <div id="list"></div>
+  <div id="loading" hidden>
+    <svg viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd" d="M50 2a48 48 0 1 1 0 96a48 48 0 1 1 0-96ZM50 42a8 8 0 1 0 0 16a8 8 0 1 0 0-16ZM50 12a13 13 0 1 0 0 26a13 13 0 1 0 0-26ZM82.900 43.500a13 13 0 1 0-16 20.500a13 13 0 1 0 16-20.500ZM17.100 43.500a13 13 0 1 0 16 20.500a13 13 0 1 0-16-20.500Z"/></svg>
+    <p id="loadText" role="status"></p>
+    <progress id="loadBar" aria-labelledby="loadText"></progress>
+    <p id="loadSub" class="note"></p>
+  </div>
   <div id="empty" class="empty">
     <p class="big">Add folders to see their new names.</p>
     <p>Mix shows, movies and music if you like. In Browse, hold Ctrl to pick several folders at once. Spool reads the filenames, looks up each episode and shows you the result. Nothing changes until you press Rename.</p>

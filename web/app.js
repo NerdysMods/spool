@@ -47,6 +47,22 @@ function moveBar(done, total) {
   $("workBar").max = total || 1;
   $("workBar").value = done;
 }
+// loading shows the turning reel while files are read and looked up. Quick jobs finish
+// before it appears, so it doesn't flash.
+let loads = 0, loadTimer;
+async function loading(text, f) {
+  loads++;
+  loadSay(text);
+  if (loads === 1) loadTimer = setTimeout(() => ($("loading").hidden = false), 300);
+  try { return await f(); } finally { if (!--loads) { clearTimeout(loadTimer); $("loading").hidden = true; } }
+}
+function loadSay(text, sub = "", done = 0, total = 0) {
+  $("loadText").textContent = text;
+  $("loadSub").textContent = sub;
+  $("loadBar").style.visibility = total > 1 ? "visible" : "hidden";
+  $("loadBar").max = total || 1;
+  $("loadBar").value = done;
+}
 async function busy(btn, f) {
   btn.disabled = true;
   try { return await f(); } finally { btn.disabled = false; }
@@ -117,8 +133,8 @@ $("clear").onclick = () => { planNo++; rows = []; dirs = []; keep = {}; verdicts
 async function add(paths) {
   if (!paths[0]?.trim()) return note("scanNote", "Paste a folder, or press Browse to find one.", true);
   const btn = $("addForm").querySelector(".main");
-  await busy(btn, async () => {
-    note("scanNote", paths.length > 1 ? `Reading ${paths.length} folders…` : "Reading the folder…");
+  await busy(btn, () => loading(paths.length > 1 ? `Reading ${paths.length} folders` : "Reading the folder", async () => {
+    note("scanNote", "");
     try {
       const r = await call("scan", { paths });
       const have = new Set(rows.map((x) => x.path));
@@ -129,14 +145,13 @@ async function add(paths) {
       const read = `Read ${plural(r.items.length, "file")} in ${secs(r.ms)}.`;
       if (r.failed.length) note("scanNote", `${read} Couldn't open: ${r.failed.join("; ")}`, true);
       else if (!r.items.length) return note("scanNote", "No video, subtitle or music files there.", true);
-      else note("scanNote", read + " Looking up episodes…");
       const t = performance.now();
       const errors = await lookupAll(fresh);
       await replan();
       if (errors.size) note("scanNote", `${read} ${[...errors].join(" ")}`, true);
       else if (!r.failed.length) { readTook = `${read} Lookups took ${secs(performance.now() - t)}.`; note("scanNote", ""); drawFolders(); }
     } catch (e) { note("scanNote", e.message, true); }
-  });
+  }));
 }
 
 const site = { tvdb: "TheTVDB", tmdb: "TheMovieDB", tvmaze: "TVmaze", anidb: "AniDB", omdb: "OMDb", youtube: "YouTube playlists" };
@@ -273,7 +288,7 @@ async function replan() {
   const lib = S.mode === "folders";
   if (lib && !S.library) { plans = {}; draw(); return note("scanNote", "Choose the library folder at the bottom to see new names.", true); }
   try {
-    const r = await call("plan", { lift: !lib && !!S.seasonDirs, shelf: S.seasonDirs, keep, rows, picks, mode: S.mode, library: S.library, show: lib ? S.showTree : S.showFmt, movie: lib ? S.movieTree : S.movieFmt, music: lib ? S.musicTree : S.musicFmt, saved: S.source === "filebot" });
+    const r = await loading("Working out the new names", () => call("plan", { lift: !lib && !!S.seasonDirs, shelf: S.seasonDirs, keep, rows, picks, mode: S.mode, library: S.library, show: lib ? S.showTree : S.showFmt, movie: lib ? S.movieTree : S.movieFmt, music: lib ? S.musicTree : S.musicFmt, saved: S.source === "filebot" }));
     if (no !== planNo) return;
     const now = Object.fromEntries(r.map((p) => [p.path, p]));
     const files = rows.filter((x) => x.kind === "show").map((x) => ({ dir: ["ready", "same"].includes(now[x.path]?.status) && now[x.path].to ? now[x.path].to.replace(/[\\/][^\\/]*$/, "") : x.dir, show: picks[x.group]?.name || x.show, season: ["ready", "same"].includes(now[x.path]?.status) ? now[x.path].season : x.season }));
@@ -293,15 +308,36 @@ let view = "";
 const inView = (r, v = view) => v === "all" || (!plans[r.path] ? false : v === "look" ? needsLook(r) : plans[r.path].status === "ready" || on.has(r.path));
 // The folders you added stay folded up behind one button.
 let foldersOpen = false, readTook = "";
-function drawFolders() {
+// rootState counts what each folder you added still needs.
+function rootState() {
   const roots = new Map();
-  for (const r of rows) roots.set(r.root, (roots.get(r.root) || 0) + 1);
+  for (const r of rows) {
+    if (!roots.has(r.root)) roots.set(r.root, { all: 0, known: 0, rename: 0, same: 0, look: 0, dirs: 0 });
+    const n = roots.get(r.root), p = plans[r.path];
+    n.all++;
+    if (!p) continue;
+    n.known++;
+    p.status === "ready" ? n.rename++ : p.status === "same" ? n.same++ : n.look++;
+  }
+  for (const d of dirs) if (d.to) for (const [root, n] of roots) if (d.from === root || d.from.startsWith(join(root, ""))) n.dirs++;
+  for (const n of roots.values()) n.done = n.known === n.all && n.same === n.all && !n.dirs;
+  return roots;
+}
+function rootSay(n) {
+  if (n.known < n.all) return el("span", { className: "tag" }, plural(n.all, "file"));
+  if (n.done) return el("span", { className: "tag good" }, n.all === 1 ? "✓ Its 1 file is already right" : `✓ All ${n.all.toLocaleString()} files already right`);
+  const move = [n.rename && plural(n.rename, "file"), n.dirs && plural(n.dirs, "folder")].filter(Boolean).join(" and ");
+  const say = [move && `${move} to rename`, n.look && `${n.look.toLocaleString()} to look at`, n.same && `${n.same.toLocaleString()} already right`].filter(Boolean);
+  return el("span", { className: "tag" }, say.join(", "));
+}
+function drawFolders() {
+  const roots = rootState();
   const btn = $("foldersBtn"), list = [...roots].sort((a, b) => base(a[0]).localeCompare(base(b[0]), undefined, { numeric: true }));
-  btn.textContent = list.length === 1 ? base(list[0][0]) || list[0][0] : plural(list.length, "folder");
+  btn.textContent = list.length === 1 ? base(list[0][0]) || list[0][0] : plural(list.length, "folder") + (list.some(([, n]) => n.done) ? `, ${list.filter(([, n]) => n.done).length.toLocaleString()} done` : "");
   btn.title = readTook;
   btn.setAttribute("aria-expanded", String(foldersOpen));
   $("folders").hidden = !foldersOpen || !list.length;
-  $("folders").replaceChildren(...list.map(([p, n]) => el("li", { title: p }, el("span", {}, base(p) || p), el("span", { className: "tag" }, plural(n, "file")),
+  $("folders").replaceChildren(...list.map(([p, n]) => el("li", { title: p }, el("span", {}, base(p) || p), rootSay(n),
     el("button", { type: "button", className: "link", "aria-label": `Remove ${base(p)} from the list`, onclick: () => { rows = rows.filter((r) => r.root !== p); draw(); replan(); } }, "Remove"))));
   const n = { all: rows.length, rename: rows.filter((r) => inView(r, "rename")).length, look: rows.filter((r) => inView(r, "look")).length };
   const say = { all: "Every file", rename: "Only what will be renamed", look: "Only what needs a look" };
@@ -351,9 +387,14 @@ async function lookupAll(list) {
     }
   } else {
     const groups = new Map(list.filter((x) => x.group && x.kind !== "music" && !found[x.group]).map((x) => [x.group, x]));
-    await Promise.all([...groups.values()].map((x) => lookup(x.group, x.kind, x.show, x.year).catch(fail)));
+    let done = 0;
+    const say = (name) => loadSay("Looking up names", groups.size > 1 ? `${done} of ${groups.size}${name ? `, ${name}` : ""}` : name, done, groups.size);
+    if (groups.size) say(groups.size > 1 ? "" : [...groups.values()][0].show);
+    await Promise.all([...groups.values()].map((x) => lookup(x.group, x.kind, x.show, x.year).catch(fail).finally(() => { done++; say(x.show); })));
   }
-  await readMusic(list.filter((r) => r.kind === "music" && !r.track), false).catch(fail);
+  const songs = list.filter((r) => r.kind === "music" && !r.track);
+  if (songs.length) loadSay("Reading song tags", plural(songs.length, "file"));
+  await readMusic(songs, false).catch(fail);
   return errors;
 }
 
@@ -370,10 +411,12 @@ async function relook() {
   if (!rows.length) return;
   found = {}; picks = {}; fits = {}; on.clear();
   for (const r of rows) { delete r.known; if (r.orig) { Object.assign(r, r.orig); delete r.orig; } }
-  note("scanNote", "Looking up names…");
-  const errors = await lookupAll(rows);
-  note("scanNote", [...errors].join(" "), true);
-  replan();
+  note("scanNote", "");
+  await loading("Looking up names", async () => {
+    const errors = await lookupAll(rows);
+    note("scanNote", [...errors].join(" "), true);
+    await replan();
+  });
 }
 
 function draw() {
@@ -395,6 +438,9 @@ function draw() {
   const order = [...sets].sort((a, b) => rank(a[0]) - rank(b[0]));
   $("list").replaceChildren(...dirSet(), ...order.map(([k, list]) => el("section", { className: "set" }, head(k, list), ...list.map(row))));
   if (rows.length && !$("list").children.length && rows.every((r) => plans[r.path])) $("list").append(el("p", { className: "note nothing" }, view === "rename" ? "Nothing here needs renaming. " : "Nothing needs a look. ", el("button", { className: "link", onclick: () => { view = "all"; draw(); } }, "Show every file")));
+  // With finished files hidden, say which folders have nothing left to do.
+  const done = view === "rename" && $("list").querySelector(".set") ? [...rootState()].filter(([, n]) => n.done).map(([p]) => base(p) || p) : [];
+  if (done.length) $("list").prepend(el("p", { className: "note alright good" }, `✓ Already right, nothing to rename: ${done.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).slice(0, 12).join(", ")}${done.length > 12 ? ` and ${done.length - 12} more` : ""}`));
   count();
 }
 const rank = (k) => ({ movie: 1, music: 2, unknown: 3 })[k] || 0;
@@ -1148,6 +1194,7 @@ const ev = new EventSource("/api/events?t=" + encodeURIComponent(key));
 ev.onmessage = (m) => {
   const { kind, data } = JSON.parse(m.data);
   if (kind === "rename" && doing) moveBar(data.done, data.total);
+  if (kind === "reading" && loads) $("loadSub").textContent = `${plural(data, "file")} so far`;
   if (kind === "update" && !getting) { $("update-bar").hidden = false; drawRelease(); }
   if (kind === "release") { S.newest = data; drawRelease(); }
   if (kind === "getting" && getting) $("releaseText").textContent = `Downloading the update… ${data}%`;
