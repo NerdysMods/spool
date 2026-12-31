@@ -18,12 +18,15 @@ type SeasonFile struct {
 	Show   string `json:"show"`
 	Season int    `json:"season"`
 	Year   int    `json:"year"`
+	Sure   bool   `json:"sure"` // a site has the show, and the file says which episode it is
 }
 
 type Folder struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	Note string `json:"note"` // why it's left alone
+
+	Across bool `json:"across,omitempty"` // it moves to another media folder
 }
 
 var (
@@ -127,6 +130,8 @@ func moveFolders(fs []Move, step func()) {
 		err := errors.New("not a folder next to the old one")
 		switch {
 		case !filepath.IsAbs(f.From) || !filepath.IsAbs(f.To):
+		case f.Across:
+			err = moveAcross(f.From, f.To, f.back)
 		case filepath.Dir(f.From) == filepath.Dir(f.To):
 			err = renameDir(f.From, f.To)
 		case f.To == filepath.Dir(f.From):

@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "2.0"
+const version = "2.1"
 
 //go:embed web
 var webFS embed.FS
@@ -71,7 +71,7 @@ func public(s Settings) map[string]any {
 		chans = append(chans, map[string]any{"name": c.Name, "url": c.URL, "added": c.Added, "season": c.Season, "verified": c.Verified})
 	}
 	return map[string]any{"version": version, "updates": s.Updates, "newest": newestNow(), "lastFolder": s.LastFolder, "mode": s.Mode, "library": s.Library, "showFmt": s.ShowFmt, "showTree": s.ShowTree, "seasonDirs": s.SeasonDirs, "showDirs": s.ShowDirs, "view": s.View,
-		"movieFmt": s.MovieFmt, "movieTree": s.MovieTree, "movieDirs": s.MovieDirs, "hasTmdb": s.TMDBKey != "", "mediaFolders": s.MediaFolders, "dupes": s.Dupes, "hasTvdb": s.TVDBKey != "", "hasOmdb": s.OMDbKey != "", "hasAcoustid": s.AcoustID != "", "hasAnidb": s.AniDBClient != "", "hasAcoustidUser": s.AcoustIDUser != "", "hasTvdbPin": s.TVDBPin != "",
+		"movieFmt": s.MovieFmt, "movieTree": s.MovieTree, "movieDirs": s.MovieDirs, "hasTmdb": s.TMDBKey != "", "mediaFolders": s.MediaFolders, "mediaKinds": libraryKinds(), "watch": s.Watch, "tidy": s.Tidy, "dupes": s.Dupes, "hasTvdb": s.TVDBKey != "", "hasOmdb": s.OMDbKey != "", "hasAcoustid": s.AcoustID != "", "hasAnidb": s.AniDBClient != "", "hasAcoustidUser": s.AcoustIDUser != "", "hasTvdbPin": s.TVDBPin != "",
 		"musicFmt": s.MusicFmt, "musicTree": s.MusicTree, "movieSource": s.MovieSource, "source": s.ShowSource, "sources": sources(), "ytFolder": s.YTFolder, "ytQuality": s.YTQuality,
 		"ytOK": s.YTOK, "ytThumb": s.YTThumb, "ytSubs": s.YTSubs, "ytPause": s.YTPause, "ytPauseSecs": s.YTPauseSecs, "channels": chans, "tools": toolsReady(), "jobs": jobList()}
 }
@@ -89,6 +89,7 @@ var routes = map[string]api{
 		var bad error
 		err := editSettings(func(s *Settings) {
 			n := *s
+			n.MediaKinds = maps.Clone(s.MediaKinds)
 			if bad = json.Unmarshal(b, &n); bad == nil {
 				*s = n
 			}
@@ -118,6 +119,13 @@ var routes = map[string]api{
 			})
 		}
 		return map[string]any{"items": items, "failed": failed, "ms": time.Since(start).Milliseconds()}, nil
+	}),
+	"library": on(func(_ context.Context, _ none) (any, error) { return checkLibrary() }),
+	"seen": on(func(_ context.Context, q struct {
+		Paths []string
+		Undo  bool
+	}) (any, error) {
+		return nil, markSeen(q.Paths, q.Undo)
 	}),
 	"search": on(func(ctx context.Context, q struct {
 		Name string
@@ -174,7 +182,7 @@ var routes = map[string]api{
 		if !renameMu.TryLock() {
 			return nil, errors.New("Files are being renamed. Update when that finishes.")
 		}
-		if err := applyUpdate(); err != nil {
+		if err := applyUpdate(true); err != nil {
 			renameMu.Unlock()
 			return nil, err
 		}
@@ -190,6 +198,9 @@ var routes = map[string]api{
 	}),
 	"plan": on(func(ctx context.Context, q PlanRequest) (any, error) {
 		q.sets = map[string]Set{}
+		if s := settings(); s.Watch && s.Tidy {
+			q.roots, q.kinds, q.showDir = libraryRoots(), libraryKinds(), s.ShowDirs
+		}
 		files, dirs, err := planAll(ctx, q)
 		return map[string]any{"files": files, "sets": q.sets, "dirs": dirs}, err
 	}),
@@ -204,7 +215,11 @@ var routes = map[string]api{
 		Style string
 		Shows string // how the shows' own folders are named
 	}) (any, error) {
-		return planFolders(q.Files, q.Style, q.Shows), nil
+		out := planFolders(q.Files, q.Style, q.Shows)
+		if s := settings(); s.Watch && s.Tidy {
+			out = acrossShows(q.Files, out, &filer{roots: libraryRoots(), kinds: libraryKinds()})
+		}
+		return out, nil
 	}),
 	"rename": on(func(_ context.Context, q struct{ Moves, Folders []Move }) (any, error) {
 		if !renameMu.TryLock() {
@@ -215,6 +230,7 @@ var routes = map[string]api{
 			return nil, errors.New("There's nothing left to rename")
 		}
 		b, err := runBatch(q.Moves, q.Folders, progress())
+		seenAfter(b)
 		return b, err
 	}),
 	"undo": on(func(_ context.Context, q struct {
@@ -508,7 +524,7 @@ func main() {
 		time.AfterFunc(5*time.Second, func() { os.Remove(old) }) // the version this one replaced
 	}
 	size := int64(0)
-	if updateReady(&size); updateReady(&size) && applyUpdate() == nil {
+	if updateReady(&size); updateReady(&size) && applyUpdate(false) == nil {
 		return // a new version was waiting, and it's now starting
 	}
 	runFile := filepath.Join(dataDir, "running.json")

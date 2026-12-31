@@ -11,10 +11,54 @@ Spool is new, so try it on a few files first. You can undo a rename from the His
 - Matches files to episode lists and shows every new name before it changes anything.
 - Renames show and season folders, and moves episodes that are in the wrong season's folder.
 - Gives each movie its own folder and puts the quality in its name.
+- Finds the new files in your library each time it opens.
+- Puts everything where it belongs: episodes with their show, movies with movies.
 - Renames subtitles and `.nfo` files along with their episode or movie.
 - Handles anime numbered straight through, such as 019 in a Season 2 folder.
 - Compares two copies of an episode, keeps the better one, and moves the other to a folder you choose. It doesn't delete videos or replace existing files.
 - Downloads YouTube videos you have the right to download, and numbers them for Plex.
+
+## New in 2.1
+
+### Attach your library
+
+Pick your shows and movies folders once. Each time Spool opens, it looks there and lists only the files you've added since. What's already there counts as done.
+
+![Eight new files found in a library, grouped under three shows and movies](docs/library.png)
+
+### Organize it all
+
+**Organize my library** goes through everything you have and lists what has the wrong name or is in the wrong folder. Look it over, then one click fixes it all, and Undo puts it back.
+
+![Movies found in the TV folder, about to move to the movies folder with the right names](docs/organize.png)
+
+<details>
+<summary><b>Movies and shows go to the right library</b></summary>
+
+- A movie in your shows folder moves to your movies folder, and a show in your movies folder moves to your shows folder. Trailers and subtitles go along.
+- Spool only moves a movie when a movie site has it with the same year, and a show when its files say which episode they are.
+- A movie inside a show's own folder stays with the show.
+- In Settings, each of your folders is for Shows, Movies or Mixed. Nothing leaves a Mixed folder.
+
+</details>
+
+<details>
+<summary><b>Loose episodes go into their show's folder</b></summary>
+
+An episode outside its show's folder moves into the right season, with its subtitles. A new show gets its own folder. The folder it was downloaded in goes away if only small files are left in it, and Undo brings it back. You can turn this off in Settings.
+
+![Two episodes and a subtitle about to move into a show's season 2 folder](docs/filed.png)
+
+</details>
+
+<details>
+<summary><b>What counts as new</b></summary>
+
+- Spool knows a file by its size and date, so renaming or moving it doesn't make it new.
+- A file that's still being written waits until it's finished.
+- Skip the ones you don't want to rename, and they won't come up again.
+
+</details>
 
 ## New in 2.0
 

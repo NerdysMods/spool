@@ -31,6 +31,9 @@ type Item struct {
 	Of     string `json:"of,omitempty"`   // for a caption, the movie it goes with
 	Track  *Track `json:"track,omitempty"`
 	Known  *Known `json:"known,omitempty"`
+	New    bool   `json:"new,omitempty"` // for the library check, a file that wasn't there before
+	Old    bool   `json:"old,omitempty"` // and one that only came along with its show
+	mod    int64
 }
 
 var videoExt = set("mkv mp4 avi m4v mov wmv ts m2ts mpg mpeg webm flv ogm divx vob")

@@ -35,6 +35,9 @@ type Channel struct {
 type Settings struct {
 	ShowLinks    map[string]string `json:"showLinks"`    // shows numbered by their YouTube playlists
 	MediaFolders []string          `json:"mediaFolders"` // where finished shows, movies and music live
+	MediaKinds   map[string]string `json:"mediaKinds"`   // what each is for, if picked by hand: tv, movie or mixed
+	Watch        bool              `json:"watch"`        // look there for new files when Spool opens
+	Tidy         bool              `json:"tidy"`         // put episodes in their show's folder there
 	Dupes        string            `json:"dupes"`        // where copies that aren't kept go
 	LastFolder   string            `json:"lastFolder"`
 	Mode         string            `json:"mode"` // same, folders
@@ -78,7 +81,7 @@ var (
 
 func defaults() Settings {
 	return Settings{
-		Mode: "same", ShowSource: "auto", SeasonDirs: "S{s00}",
+		Mode: "same", Tidy: true, ShowSource: "auto", SeasonDirs: "S{s00}",
 		ShowFmt:     "{n} - {s00e00} - {t}",
 		ShowTree:    "{n}/S{s00}/{n} - {s00e00} - {t}",
 		MovieFmt:    "{n} ({y}) - {quality}",
@@ -106,7 +109,7 @@ func useDefaults(s *Settings) {
 	s.Mode, s.View, s.ShowSource, s.MovieSource = d.Mode, d.View, d.ShowSource, d.MovieSource
 	s.ShowFmt, s.ShowTree, s.SeasonDirs, s.ShowDirs = d.ShowFmt, d.ShowTree, d.SeasonDirs, d.ShowDirs
 	s.MovieFmt, s.MovieTree, s.MovieDirs = d.MovieFmt, d.MovieTree, d.MovieDirs
-	s.MusicFmt, s.MusicTree = d.MusicFmt, d.MusicTree
+	s.MusicFmt, s.MusicTree, s.Tidy = d.MusicFmt, d.MusicTree, d.Tidy
 	s.YTQuality, s.YTThumb, s.YTSubs, s.YTPause, s.YTPauseSecs, s.Updates = d.YTQuality, d.YTThumb, d.YTSubs, d.YTPause, d.YTPauseSecs, d.Updates
 }
 

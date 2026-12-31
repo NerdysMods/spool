@@ -34,7 +34,7 @@ func scan(paths []string) (items []Item, failed []string) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	last := time.Now()
-	add := func(root, dir, name string, size int64) {
+	add := func(root, dir, name string, size, mod int64) {
 		var it Item
 		switch {
 		case isAudio(name):
@@ -46,7 +46,7 @@ func scan(paths []string) (items []Item, failed []string) {
 		default:
 			return
 		}
-		it.Path, it.Dir, it.Size, it.Root = filepath.Join(dir, name), dir, size, root
+		it.Path, it.Dir, it.Size, it.Root, it.mod = filepath.Join(dir, name), dir, size, root, mod
 		mu.Lock()
 		items = append(items, it)
 		if time.Since(last) > 150*time.Millisecond {
@@ -79,11 +79,11 @@ func scan(paths []string) (items []Item, failed []string) {
 					go walk(root, filepath.Join(dir, n))
 				}
 			} else if e.Type().IsRegular() {
-				var size int64
+				var size, mod int64
 				if fi, err := e.Info(); err == nil {
-					size = fi.Size()
+					size, mod = fi.Size(), fi.ModTime().UnixNano()
 				}
-				add(root, dir, n, size)
+				add(root, dir, n, size, mod)
 			}
 		}
 	}
@@ -97,7 +97,7 @@ func scan(paths []string) (items []Item, failed []string) {
 			wg.Add(1)
 			go walk(p, p)
 		default:
-			add(p, filepath.Dir(p), filepath.Base(p), fi.Size())
+			add(p, filepath.Dir(p), filepath.Base(p), fi.Size(), fi.ModTime().UnixNano())
 		}
 	}
 	wg.Wait()
@@ -217,6 +217,9 @@ type PlanRequest struct {
 	Music    string               `json:"music"`
 	Saved    bool                 `json:"saved"`    // only use what FileBot saved in the files
 	MovieDir string               `json:"movieDir"` // how a movie's own folder is named, empty to leave them
+	kinds    map[string]string    // and what each is for
+	roots    []string             // the media folders, to put episodes in their show's folder
+	showDir  string               // how a show's own folder is named
 	sets     map[string]Set       // filled in for each show, if not nil
 }
 
@@ -237,6 +240,7 @@ type Planned struct {
 	Pair  string `json:"pair,omitempty"`  // the name they both want
 	Aside bool   `json:"aside,omitempty"` // it's the copy that isn't kept
 	First []Move `json:"first,omitempty"` // the other copy's move, if it isn't on the list
+	Filed bool   `json:"filed,omitempty"` // it goes into its show's folder from outside it
 	freed bool   // the name is taken now, but won't be by then
 }
 
@@ -348,7 +352,9 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 	guides := map[string][]Episode{}
 	byName := map[string]map[string][]Episode{} // for YouTube playlists: group, then file
 	shelf := shelves{style: q.Shelf}
-	mv := movieFolders{style: q.MovieDir, own: map[string]bool{}, ren: map[string]string{}, in: map[string][]os.DirEntry{}}
+	away := newFiler(q.roots, q.showDir, &shelf, q.Rows)
+	away.kinds = q.kinds
+	mv := movieFolders{style: q.MovieDir, own: map[string]bool{}, ren: map[string]string{}, away: map[string]string{}, in: map[string][]os.DirEntry{}}
 	if q.MovieDir != "" && q.Mode != "folders" {
 		mv.readAhead(q.Rows)
 	}
@@ -373,7 +379,7 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 		p.Path, p.Season = r.Path, r.Season
 		c, picked := q.Picks[r.Group]
 		var v map[string]string
-		pattern, calm := q.Show, ""
+		pattern, calm, sent := q.Show, "", ""
 		here := r.Dir
 		if q.Lift && q.Mode != "folders" {
 			here = cmp.Or(lifted(r.Item), r.Dir)
@@ -502,7 +508,17 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 			root := here
 			if pattern == q.Movie && v["s"] == "" && (r.Kind == "movie" || r.Known != nil && r.Known.Kind == "movie") {
 				v["quality"] = quality[r.Path]
-				if q.Mode != "folders" && q.MovieDir != "" {
+				want := ""
+				if len(q.roots) > 0 {
+					want = fill(cmp.Or(q.MovieDir, "{n} ({y})"), v)
+				}
+				if to, own := away.movie(&mv, r, c, picked, want); q.Mode != "folders" && to != "" {
+					if own != "" {
+						mv.away[own] = to
+					} else {
+						root, sent = to, to
+					}
+				} else if q.Mode != "folders" && q.MovieDir != "" {
 					root = mv.place(r, movieName(r, c), v)
 				}
 			}
@@ -520,6 +536,16 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 			}
 			p.To = filepath.Join(root, name+r.Ext)
 		}
+		filed := ""
+		if q.Mode != "folders" && r.Kind == "show" && r.NewName == "" {
+			name, year, sure := cmp.Or(c.Name, r.Show), cmp.Or(c.Year, r.Year), picked
+			if r.Known != nil {
+				name, year, sure = r.Known.Name, r.Known.Year, true
+			}
+			if filed = away.place(q.Rows, r, here, name, year, p.Season, sure); filed != "" {
+				p.To, p.Filed = filepath.Join(filed, filepath.Base(p.To)), true
+			}
+		}
 		shelved := ""
 		if n, ok := folderSeason(here, cmp.Or(c.Name, r.Show)); q.Lift && q.Mode != "folders" && r.Kind == "show" && ok && p.Season > 0 && n != p.Season {
 			shelved = shelf.find(here, p.Season)
@@ -532,6 +558,16 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 		if r.Kind == "movie" && filepath.Dir(p.To) != r.Dir && r.NewName == "" {
 			p.Rel = filepath.Join(filepath.Base(filepath.Dir(p.To)), p.Rel) // it gets a folder
 		}
+		if filed != "" {
+			p.Rel = filepath.Join(filedIn(filed), p.Rel)
+		}
+		if sent != "" {
+			p.Filed = true
+			p.Rel = filepath.Join(filepath.Base(filepath.Dir(sent)), p.Rel)
+			if p.Note == "" {
+				calm = "A movie, so it moves to " + filepath.Base(filepath.Dir(sent))
+			}
+		}
 		if q.Mode == "folders" && r.NewName == "" {
 			p.Rel, _ = filepath.Rel(q.Library, p.To)
 		}
@@ -542,7 +578,16 @@ func planAll(ctx context.Context, q PlanRequest) ([]Planned, []Folder, error) {
 		if p.Note == "" {
 			p.Note = calm // worth knowing, but not a reason to hold it back
 		}
-		if here != r.Dir || shelved != "" {
+		if filed != "" {
+			move := "Moves into " + filedIn(filed)
+			if from := away.root(here); from != "" && !inside(filed, from) {
+				move += " in " + filepath.Base(away.root(filed))
+			}
+			if p.Note != "" {
+				move = p.Note + ". " + move
+			}
+			p.Note = move
+		} else if here != r.Dir || shelved != "" {
 			move := "Moves into " + filepath.Base(cmp.Or(shelved, here))
 			if shelved != "" {
 				move = fmt.Sprintf("Moves from %s to %s", filepath.Base(here), filepath.Base(shelved))
@@ -626,12 +671,15 @@ func each(n, par int, f func(int)) {
 }
 
 type Move struct {
-	From  string   `json:"from"`
-	To    string   `json:"to"`
-	Error string   `json:"error,omitempty"`
-	Aside bool     `json:"aside,omitempty"` // a copy that isn't kept, moved out of the way first
-	Names []string `json:"names,omitempty"` // what moved up, for a folder that went into the one around it
-	Show  string   `json:"show,omitempty"`  // the show or folder it was in, only filled in for History
+	From   string   `json:"from"`
+	To     string   `json:"to"`
+	Error  string   `json:"error,omitempty"`
+	Aside  bool     `json:"aside,omitempty"` // a copy that isn't kept, moved out of the way first
+	back   bool     // it's being undone
+	Across bool     `json:"across,omitempty"` // a folder that went to another media folder
+	Names  []string `json:"names,omitempty"`  // what moved up, for a folder that went into the one around it
+	Filed  bool     `json:"filed,omitempty"`  // went into its show's folder, so the one it came in can go
+	Show   string   `json:"show,omitempty"`   // the show or folder it was in, only filled in for History
 }
 
 type Batch struct {
@@ -785,7 +833,7 @@ func undo(id string, only []string, progress func(done, total int)) (PutBack, er
 		if f.Error != "" || only != nil && !slices.Contains(only, folderShow(f.From)) {
 			continue
 		}
-		m := []Move{{From: nowAt(f.To, later), To: f.From, Names: f.Names}}
+		m := []Move{{From: nowAt(f.To, later), To: f.From, Names: f.Names, Across: f.Across, back: true}}
 		if filepath.Dir(f.To) == filepath.Dir(f.From) { // the folder around it may have changed since
 			m[0].To = filepath.Join(filepath.Dir(m[0].From), filepath.Base(f.From))
 		}

@@ -101,6 +101,7 @@ type movieFolders struct {
 	style string
 	own   map[string]bool // folders that hold one movie and nothing else
 	ren   map[string]string
+	away  map[string]string        // folders that move to the movies library, and where to
 	in    map[string][]os.DirEntry // what's in each folder, read once
 }
 
@@ -194,6 +195,11 @@ func (m *movieFolders) single(dir string, r Row, name string) bool {
 // renames lists the movie folders that need their name fixed.
 func (m *movieFolders) renames() []Folder {
 	out, want := []Folder{}, map[string]int{}
+	for d, to := range m.away {
+		delete(m.ren, d)
+		want[strings.ToLower(to)]++
+		out = append(out, Folder{From: d, To: to, Across: true, Note: "A movie, so it moves to " + filepath.Base(filepath.Dir(to))})
+	}
 	for d, name := range m.ren {
 		f := Folder{From: d, To: filepath.Join(filepath.Dir(d), name)}
 		taken := slices.ContainsFunc(m.list(filepath.Dir(d)), func(e os.DirEntry) bool { return strings.EqualFold(e.Name(), name) })

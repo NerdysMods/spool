@@ -93,7 +93,9 @@ func header(p string) string {
 	return string(b)
 }
 
-func applyUpdate() error {
+// applyUpdate swaps in the waiting version and opens it. closing is true when this copy
+// is the open one and shuts down right after.
+func applyUpdate(closing bool) error {
 	exe, fresh, old, err := updatePaths()
 	if err != nil {
 		return err
@@ -105,6 +107,9 @@ func applyUpdate() error {
 	if err := os.Rename(fresh, exe); err != nil {
 		os.Rename(old, exe) // back to how it was
 		return errors.New("Couldn't swap in the new version: " + plain(err))
+	}
+	if closing { // or a new copy with the same version number would show this one's window
+		os.Remove(filepath.Join(dataDir, "running.json"))
 	}
 	return exec.Command(exe).Start()
 }

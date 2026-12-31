@@ -30,7 +30,11 @@ func renameDir(from, to string) error {
 	if _, err := os.Lstat(to); err == nil {
 		return errExists
 	}
-	return os.Rename(from, to)
+	err := os.Rename(from, to)
+	if errors.Is(err, syscall.EXDEV) {
+		return errDevice
+	}
+	return err
 }
 
 func drives() []string            { return []string{"/"} }

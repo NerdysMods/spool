@@ -65,6 +65,18 @@ func clearLifted(id string, moves []Move) (out []Gone) {
 			os.Remove(dir) // only works if it's empty
 			continue
 		}
+		if m.Filed && m.Error == "" {
+			if dir = emptied(m.From, m.To); dir == "" || seen[dir] {
+				continue
+			}
+			seen[dir] = true
+			g := Gone{Dir: dir, Kept: filepath.Join(historyDir(), id, fmt.Sprint(len(out)))}
+			if err := g.clear(); err != nil {
+				g.Why = plain(err)
+			}
+			out = append(out, g)
+			continue
+		}
 		dir = home(dir)
 		if m.Error != "" || !leaves(dir, filepath.Dir(m.To)) || seen[dir] {
 			continue

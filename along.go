@@ -213,7 +213,7 @@ func bringAlong(q PlanRequest, out []Planned) {
 		}
 		from, p := out[v[0]], &out[i]
 		stem := strings.TrimSuffix(from.To, q.Rows[v[0]].Ext)
-		if q.Mode != "folders" && !q.Lift && r.Of == "" {
+		if q.Mode != "folders" && !q.Lift && r.Of == "" && !from.Filed {
 			stem = filepath.Join(r.Dir, filepath.Base(stem))
 		}
 		to := free(stem, "", r.Ext)
@@ -235,6 +235,9 @@ func bringAlong(q PlanRequest, out []Planned) {
 			default:
 				p.Rel = filepath.Join(filepath.Base(at), p.Rel)
 			}
+		}
+		if p.Filed = from.Filed; p.Filed && r.Of == "" {
+			p.Rel = filepath.Join(filedIn(filepath.Dir(to)), p.Rel)
 		}
 		if from.Status == "doubt" {
 			p.Status, p.Note = "doubt", from.Note

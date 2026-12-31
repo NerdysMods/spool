@@ -826,6 +826,7 @@ func download(j *Job) {
 	jobCmd = nil
 	jobMu.Unlock()
 	if file != "" {
+		seenDownload(file)
 		editSettings(func(s *Settings) {
 			if !slices.Contains(s.Downloaded, j.ID) {
 				s.Downloaded = append(slices.Clone(s.Downloaded), j.ID)
