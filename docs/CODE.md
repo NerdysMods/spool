@@ -8,6 +8,9 @@
 - `better.go` compares two copies of an episode and keeps the better one.
 - `shelve.go` moves episodes out of the wrong season's folder.
 - `lift.go` moves episodes out of folders of their own and removes those folders.
+- `library.go` finds what is new in the media folders since the last look.
+- `across.go` moves movies and shows that are in each other's library.
+- `file.go` puts loose episodes in their show's season folder.
 - `folders.go` renames season folders to match the episodes inside.
 - `nested.go` renames shows' own folders, and fixes a show folder inside another of the same name.
 - `movies.go` gives movies a folder each and reads their quality.
