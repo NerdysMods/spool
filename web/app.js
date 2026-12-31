@@ -148,8 +148,10 @@ async function add(paths) {
     note("scanNote", "");
     try {
       const r = await call("scan", { paths });
-      const have = new Set(rows.map((x) => x.path));
+      const have = new Map(rows.map((x) => [x.path, x]));
       const fresh = r.items.filter((x) => !have.has(x.path));
+      // Files that came along with a new one are now here in their own right.
+      for (const x of r.items) { const h = have.get(x.path); if (h?.old) { h.old = false; off.delete(h.path); } }
       rows.push(...fresh);
       if (r.items.length) $("path").value = "";
       draw();
@@ -163,6 +165,105 @@ async function add(paths) {
       else if (!r.failed.length) { readTook = `${read} Lookups took ${secs(performance.now() - t)}.`; note("scanNote", ""); drawFolders(); }
     } catch (e) { note("scanNote", e.message, true); }
   }));
+}
+
+/* The library: folders that are checked for new files when Spool opens */
+let lib = { state: "", found: null }; // state: checking, done or failed
+let libAgain = 0, libPause = 0; // looks again by itself for files that were still being written
+let renames = 0; // how many have been done, to tell if a check is out of date
+const libNew = () => rows.filter((r) => r.new && !r.did && plans[r.path]?.status !== "same");
+async function checkLib() {
+  if (!S.watch || !S.mediaFolders.length || lib.state === "checking") return;
+  clearTimeout(libAgain);
+  lib = { state: "checking", found: null, read: 0 };
+  drawLib();
+  try {
+    let r, n;
+    do { n = renames; r = await call("library"); } while (n !== renames);
+    const have = new Set(rows.map((x) => x.path)); // some may be on the list since an earlier look
+    r.new = r.items.filter((x) => x.new && !have.has(x.path)).length;
+    libPause = r.wait ? Math.min((libPause || 65e3) * 2, 18e5) : 0;
+    if (r.wait) libAgain = setTimeout(checkLib, libPause);
+    lib = { state: "done", found: r };
+  } catch (e) { lib = { state: "failed", found: null, why: e.message }; }
+  if (!S.watch) lib = { state: "", found: null };
+  // With nothing else going on, the new files go straight on the list.
+  if (lib.found?.new && !rows.length && !loads && !renaming) return takeNew();
+  drawLib();
+}
+async function takeNew() {
+  const r = lib.found;
+  if (!r) return;
+  lib.found = { ...r, new: 0, items: [] };
+  const have = new Set(rows.map((x) => x.path)), fresh = r.items.filter((x) => !have.has(x.path));
+  for (const x of fresh) if (!x.new) { x.old = true; off.add(x.path); }
+  if (!rows.length && view === "all") view = "rename"; // the rest of a show is a click away under Show
+  rows.push(...fresh);
+  await loading("Looking up your new files", async () => {
+    draw();
+    const errors = await lookupAll(fresh);
+    await replan();
+    if (errors.size) note("scanNote", [...errors].join(" "), true);
+  });
+}
+// skipNew takes the library's files off the list and counts the new ones as done.
+async function skipNew() {
+  const paths = [...new Set([...(lib.found?.new ? lib.found.items.filter((x) => x.new) : []), ...libNew()].map((r) => r.path))];
+  try {
+    await call("seen", { paths });
+    lib.found = { ...lib.found, new: 0, items: [], skipped: true };
+    rows = rows.filter((r) => !r.old && !(r.new && !r.did));
+    draw(); replan();
+    toast(`Skipped ${plural(paths.length, "file")}. Spool won't bring ${paths.length === 1 ? "it" : "them"} up again.`, "Undo", async () => { await call("seen", { paths, undo: true }); checkLib(); });
+  } catch (e) { toast(e.message); }
+}
+// settleOld runs when names have been worked out. Files that came along with a new one stay
+// as they are, unless the new one is a second copy of them.
+function settleOld() {
+  const isNew = new Set(rows.filter((r) => r.new).map((r) => r.path));
+  for (const r of rows) if (r.old && isNew.has(plans[r.path]?.rival)) off.delete(r.path);
+  dirs = dirs.filter((d) => rows.some((r) => !r.old && (within(r.path, d.from) || within(plans[r.path]?.to || "", d.from))));
+  const right = rows.filter((r) => r.new && !r.noted && plans[r.path]?.status === "same");
+  right.forEach((r) => (r.noted = true));
+  if (right.length) call("seen", { paths: right.map((r) => r.path) }).catch(() => {});
+}
+// organize puts the whole library on the list, showing only what needs to change.
+function organize() {
+  if (view === "all") view = "rename";
+  add(S.mediaFolders);
+}
+async function attach() {
+  let list = S.mediaFolders;
+  if (!list.length) {
+    list = await pickFolders("Choose the folders that hold your shows and movies. Hold Ctrl to pick several.", S.lastFolder);
+    if (!list.length) return;
+  }
+  try { await save({ mediaFolders: list, watch: true }); checkLib(); } catch (e) { toast(e.message); }
+}
+function drawLib() {
+  const f = lib.found, say = (...x) => el("p", {}, ...x), link = (t, onclick) => el("button", { type: "button", className: "link flush", onclick }, t), btn = (t, onclick, main) => el("button", { type: "button", className: main ? "main" : "", onclick }, t);
+  const names = S.mediaFolders?.map((p) => base(p) || p).join(", "), waiting = f?.wait ? ` ${plural(f.wait, "file")} just arrived and will show up here in a few minutes.` : "";
+  const shut = f?.failed.length ? `Couldn't open ${f.failed.join("; ")}. Its drive or computer may be off.` : "";
+  const here = libNew().length, n = rows.length ? (f?.new || 0) + here : 0;
+  $("libNote").hidden = !n && !(rows.length && shut);
+  $("libNote").replaceChildren(...(n ? [el("span", {}, ...[el("b", {}, `${plural(n, "new file")} in your library.`), shut ? el("span", { className: "bad" }, ` ${shut}`) : null].filter(Boolean)), f?.new ? btn("Add to the list", takeNew) : null, btn(n === 1 ? "Skip it" : "Skip them", skipNew)].filter(Boolean) : shut ? [el("span", { className: "bad" }, shut), btn("Check again", checkLib)] : []));
+  const card = [];
+  if (!S.watch || !S.mediaFolders.length) card.push(el("h2", {}, "Attach your library"), say(`Pick your shows and movies folders once. Each time Spool opens, it looks there and puts only the new files on this list.${S.watch !== undefined && S.mediaFolders?.length ? ` It will use your media folders: ${names}.` : ""}`), el("p", { className: "acts" }, btn("Attach my library", attach, true), S.mediaFolders?.length ? link("Change folders", () => show("settings")) : null));
+  else {
+    card.push(el("h2", {}, "Your library"));
+    if (lib.state === "checking") card.push(say(`Looking for new files in ${names}…${lib.read ? ` ${plural(lib.read, "file")} so far.` : ""}`));
+    else if (lib.state === "failed") card.push(say(el("span", { className: "bad" }, lib.why)), btn("Check again", checkLib));
+    else if (f) {
+      if (shut) card.push(say(el("span", { className: "bad" }, shut)));
+      card.push(say(f.first ? `${plural(f.first, "file")} attached and counted as done. From now on, only files added after this show up here.` : f.new ? `${plural(f.new, "new file")}.` : shut && !f.files ? "" : el("span", { className: "good" }, `✓ Nothing new in ${plural(f.files, "file")}.`), waiting));
+      if (f.new) card.push(el("p", { className: "acts" }, btn("Add to the list", takeNew, true)));
+      card.push(say("Organize goes through everything you have, and lists what has the wrong name or is in the wrong folder. Then one click fixes it all."),
+        el("p", { className: "acts" }, btn("Organize my library", organize, !f.new), link("Check for new files", checkLib), link("Change folders", () => show("settings"))));
+    }
+  }
+  $("libCard").replaceChildren(...card);
+  $("watch").checked = !!S.watch; $("tidy").checked = !!S.tidy; $("tidy").disabled = !S.watch;
+  note("watchNote", !S.watch ? "" : !S.mediaFolders.length ? "Add a folder below to start." : lib.state === "checking" ? "Looking now…" : shut || (f?.first ? `${plural(f.first, "file")} counted as done. Only files added after this will show up.` : f ? `Last look: ${f.new || here ? plural(f.new || here, "new file") : "nothing new"} in ${plural(f.files, "file")}.` : ""), !!shut);
 }
 
 const site = { tvdb: "TheTVDB", tmdb: "TheMovieDB", tvmaze: "TVmaze", anidb: "AniDB", omdb: "OMDb", youtube: "YouTube playlists" };
@@ -247,7 +348,7 @@ function goAlong(done) {
 const nested = (d) => d.to ? d.to === dirOf(d.from) : /two folders/.test(d.note);
 function dirRow(d) {
   const tick = el("input", { type: "checkbox", "aria-label": "Rename the folder " + base(d.from), disabled: !d.to, checked: !!d.to && !offDirs.has(d.from), onchange: () => { tick.checked ? offDirs.delete(d.from) : offDirs.add(d.from); count(); } });
-  return el("div", { className: "row" }, tick, el("div", { className: "old", title: d.from }, nested(d) ? `${base(dirOf(d.from))} \\ ${base(d.from)}` : base(d.from)), el("div", { className: "new" }, d.to ? el("span", { className: "name" }, base(d.to)) : "Stays as it is", d.note || d.error ? el("span", { className: "why" + (d.to && !d.error ? " calm" : "") }, d.error || d.note) : null));
+  return el("div", { className: "row" }, tick, el("div", { className: "old", title: d.from }, nested(d) || d.across ? `${base(dirOf(d.from))} \\ ${base(d.from)}` : base(d.from)), el("div", { className: "new" }, d.to ? el("span", { className: "name" }, d.across ? `${base(dirOf(d.to))} \\ ${base(d.to)}` : base(d.to)) : "Stays as it is", d.note || d.error ? el("span", { className: "why" + (d.to && !d.error ? " calm" : "") }, d.error || d.note) : null));
 }
 const dirsInView = (list) => list.filter((d) => view === "all" || (view === "rename") === !!d.to);
 function dirSet() {
@@ -283,6 +384,7 @@ async function judgePairs(no) {
       const [a, b] = p.path.toLowerCase() === p.pair ? [p.path, p.rival] : [p.rival, p.path];
       let v;
       try { v = await call("compare", { a, b }); } catch (e) { v = { why: e.message }; }
+      v.why = v.why.replace(/\.+$/, "");
       verdicts.set(pairKey(p), v);
       done++;
       if (no === planNo) say();
@@ -325,12 +427,13 @@ async function replanOne(group) {
     if (no !== planNo) return;
     Object.assign(plans, now);
     dirs = [...dirs.filter((x) => !old.includes(x)), ...d, ...films];
+    settleOld();
     delete sets[group]; Object.assign(sets, full);
     judgePairs(no);
   } catch (e) { note("scanNote", e.message, true); }
   draw();
 }
-const seasonFiles = (list, now) => list.filter((x) => x.kind === "show").map((x) => { const p = now[x.path], ok = !p?.aside && ["ready", "same"].includes(p?.status); return { dir: ok && p.to ? dirOf(p.to) : x.dir, show: picks[x.group]?.name || x.show, year: picks[x.group]?.year || x.year || 0, season: ok ? p.season : x.season }; });
+const seasonFiles = (list, now) => list.filter((x) => x.kind === "show").map((x) => { const p = now[x.path], ok = !p?.aside && ["ready", "same"].includes(p?.status); return { dir: ok && p.to ? dirOf(p.to) : x.dir, show: picks[x.group]?.name || x.show, year: picks[x.group]?.year || x.year || 0, season: ok ? p.season : x.season, sure: ok && !!picks[x.group] && !p.guess && !x.loose && x.eps.length > 0 && !x.old }; });
 async function replan(text = "Working out the new names") {
   const no = ++planNo;
   if (!rows.length) { dirs = []; return draw(); }
@@ -349,6 +452,7 @@ async function replan(text = "Working out the new names") {
     });
     if (no !== planNo || !work) return;
     plans = work.now; dirs = work.dirs; sets = work.full;
+    settleOld();
     judgePairs(no);
   } catch (e) { note("scanNote", e.message, true); }
   draw();
@@ -356,10 +460,11 @@ async function replan(text = "Working out the new names") {
 // Files with a doubtful title only go ahead when ticked by hand.
 const ticked = (r) => { const s = plans[r.path]?.status; return s === "ready" ? !off.has(r.path) : s === "doubt" && on.has(r.path); };
 const chosen = () => rows.filter(ticked);
-const needsLook = (r) => !["ready", "same", "extra"].includes(plans[r.path]?.status) || plans[r.path].guess || r.error;
+const left = (r) => r.old && !ticked(r); // came along with a new file, and stays as it is
+const needsLook = (r) => !left(r) && !["ready", "same", "extra"].includes(plans[r.path]?.status) || plans[r.path].guess || r.error;
 // The list can show every file, only what will be renamed, or only what needs a look.
 let view = "";
-const inView = (r, v = view) => v === "all" || (!plans[r.path] ? false : v === "look" ? needsLook(r) : plans[r.path].status === "ready" || on.has(r.path));
+const inView = (r, v = view) => v === "all" || (!plans[r.path] ? false : v === "look" ? needsLook(r) : !left(r) && plans[r.path].status === "ready" || on.has(r.path) || r.new && needsLook(r));
 // The folders you added stay folded up behind one button.
 let foldersOpen = false, readTook = "";
 // rootState counts what each folder you added still needs.
@@ -369,16 +474,16 @@ function tally(key, holds) {
   const roots = new Map();
   for (const r of rows) {
     const k = key(r);
-    if (!roots.has(k)) roots.set(k, { all: 0, known: 0, rename: 0, same: 0, look: 0, extra: 0, dirs: 0, did: 0, shows: new Set() });
+    if (!roots.has(k)) roots.set(k, { all: 0, known: 0, rename: 0, same: 0, look: 0, left: 0, extra: 0, dirs: 0, did: 0, shows: new Set() });
     const n = roots.get(k), p = plans[r.path];
     n.all++;
     if (r.kind === "show") n.shows.add(r.group);
     if (!p) continue;
     n.known++;
-    p.status === "extra" ? n.extra++ : p.status === "ready" || on.has(r.path) ? n.rename++ : p.status === "same" ? (r.did ? n.did++ : n.same++) : n.look++;
+    p.status === "extra" ? n.extra++ : left(r) && p.status !== "same" ? n.left++ : p.status === "ready" || on.has(r.path) ? n.rename++ : p.status === "same" ? (r.did ? n.did++ : n.same++) : n.look++;
   }
   for (const d of dirs) if (d.to) for (const [k, n] of roots) if (holds(d, k)) n.dirs++;
-  for (const n of roots.values()) n.done = n.known === n.all && n.same + n.did + n.extra === n.all && !n.dirs;
+  for (const n of roots.values()) n.done = n.known === n.all && n.same + n.did + n.extra + n.left === n.all && !n.dirs;
   return roots;
 }
 function rootSay(n, checked) {
@@ -390,7 +495,7 @@ function rootSay(n, checked) {
   const did = n.did && `${n.did.toLocaleString()} renamed`, same = n.same && `${n.same.toLocaleString()} already right`;
   const mark = checked ? "" : "✓ ";
   const say = n.done ? (n.did ? `${mark}Rename complete, ${n.same ? [did, same].join(", ") : plural(n.did, "file")}.` : `${mark}${n.same === 1 ? "Its 1 file is" : `All ${n.same.toLocaleString()} files are`} already right.`)
-    : [move && `${move} to rename`, n.look && `${n.look.toLocaleString()} to look at`, did, same].filter(Boolean).join(", ") + ".";
+    : [move && `${move} to rename`, n.look && `${n.look.toLocaleString()} to look at`, did, same, n.left && `${n.left.toLocaleString()} left alone`].filter(Boolean).join(", ") + ".";
   return el("span", { className: "tag" }, el("span", { className: n.done ? "good" : "" }, say), set ? " " : null, set, n.extra ? ` Plus ${plural(n.extra, "extra")}.` : null);
 }
 function drawFolders() {
@@ -403,7 +508,7 @@ function drawFolders() {
   $("folders").replaceChildren(...list.map(([p, n]) => el("li", { title: p }, el("span", {}, base(p) || p), rootSay(n),
     el("button", { type: "button", className: "link", "aria-label": `Remove ${base(p)} from the list`, onclick: () => { rows = rows.filter((r) => r.root !== p); draw(); replan(); } }, "Remove"))));
   const n = { all: rows.length, rename: rows.filter((r) => inView(r, "rename")).length, look: rows.filter((r) => inView(r, "look")).length };
-  const say = { all: "Every file", rename: "Only what will be renamed", look: "Only what needs a look" };
+  const say = { all: "Every file", rename: rows.some((r) => r.new) ? "Only new files" : "Only what will be renamed", look: "Only what needs a look" };
   for (const o of $("view").options) o.textContent = `${say[o.value]}, ${n[o.value].toLocaleString()}`;
   $("view").value = view;
 }
@@ -522,6 +627,7 @@ async function relook() {
 
 function draw() {
   findHomes();
+  drawLib();
   $("empty").hidden = rows.length > 0;
   drawPats();
   $("foot").hidden = $("clear").hidden = rows.length === 0;
@@ -635,7 +741,7 @@ function drawFolded(order) {
       if (!shown.length && !folders.length) shown = list;
       return el("section", { className: "set open" }, head(k, shown.length ? shown : list), ...(folders.length ? [el("p", { className: "sub" }, "Folders"), ...folders.map(dirRow), shown.length ? el("p", { className: "sub" }, "Files") : null] : []), ...shown.map(row), extrasOf(extra));
     }
-    const can = list.filter((r) => plans[r.path]?.status === "ready"), dirs = mine.filter((d) => d.to), some = can.some(ticked) || dirs.some((d) => !offDirs.has(d.from));
+    const can = list.filter((r) => plans[r.path]?.status === "ready" && !left(r)), dirs = mine.filter((d) => d.to), some = can.some(ticked) || dirs.some((d) => !offDirs.has(d.from));
     const all = el("input", { type: "checkbox", "aria-label": `Rename ${nameOf(k)}`, disabled: !can.length && !dirs.length, checked: some, onchange: () => {
       can.forEach((r) => (all.checked ? off.delete(r.path) : off.add(r.path)));
       dirs.forEach((d) => (all.checked ? offDirs.delete(d.from) : offDirs.add(d.from)));
@@ -664,14 +770,14 @@ function options(group) {
 }
 
 function head(k, list) {
-  const ready = list.filter((r) => plans[r.path]?.status === "ready").length;
+  const ready = list.filter((r) => plans[r.path]?.status === "ready" && !r.old).length;
   const same = list.filter((r) => plans[r.path]?.status === "same").length;
   const doubt = list.filter((r) => plans[r.path]?.status === "doubt");
   const moved = list.filter((r) => plans[r.path]?.moved && plans[r.path].status === "ready").length;
   const guessed = list.filter((r) => plans[r.path]?.guess).length;
   const allDoubt = doubt.length > 0 && doubt.every((r) => on.has(r.path));
-  const all = el("input", { type: "checkbox", "aria-label": "Select every file in this group", checked: ready > 0 && list.every((r) => !off.has(r.path)), disabled: !ready,
-    onchange: () => { list.forEach((r) => (all.checked ? off.delete(r.path) : off.add(r.path))); draw(); } });
+  const all = el("input", { type: "checkbox", "aria-label": "Select every file in this group", checked: ready > 0 && list.every((r) => r.old || !off.has(r.path)), disabled: !ready,
+    onchange: () => { list.filter((r) => !r.old).forEach((r) => (all.checked ? off.delete(r.path) : off.add(r.path))); draw(); } });
   const n = el("span", { className: "count" }, `${plural(list.length, "file")}${same ? `, ${same} already right` : ""}`);
   if (k === "music") {
     const how = el("select", { "aria-label": "How to name songs", onchange: async () => {
@@ -854,10 +960,11 @@ async function renameNow(list, dirs) {
   if (odd && !(await sure(odd, list.length))) return;
   const spare = list.find((r) => plans[r.path].aside || plans[r.path].first);
   if (spare && !(await dupesReady(spare))) return;
-  const moves = list.flatMap((r) => { const p = plans[r.path]; return [...(p.first || []), { from: r.path, to: p.to, aside: !!p.aside }, ...(p.with || []).map((m) => ({ ...m, aside: !!p.aside }))]; });
-  const folders = dirs.map((d) => ({ from: d.from, to: d.to }));
+  const moves = list.flatMap((r) => { const p = plans[r.path]; return [...(p.first || []), { from: r.path, to: p.to, aside: !!p.aside, filed: !!p.filed }, ...(p.with || []).map((m) => ({ ...m, aside: !!p.aside }))]; });
+  const folders = dirs.map((d) => ({ from: d.from, to: d.to, across: !!d.across }));
   try {
     const b = await working("Renaming", moves.length + folders.length, () => call("rename", { folders, moves }), !folders.length ? "file" : moves.length ? "both" : "folder");
+    renames++;
     const bad = Object.fromEntries(b.moves.filter((m) => m.error).map((m) => [m.from, m.error]));
     const ok = b.moves.length - Object.keys(bad).length;
     const gone = new Map(b.moves.filter((m) => !m.error).map((m) => [m.from, m]));
@@ -889,7 +996,7 @@ function drawMode() {
   drawPats();
 }
 $("useDefaults").onclick = async () => {
-  const keys = ["mode", "view", "showFmt", "showTree", "seasonDirs", "showDirs", "movieFmt", "movieTree", "movieDirs", "musicFmt", "musicTree", "movieSource", "ytQuality", "ytThumb", "ytSubs", "ytPause", "ytPauseSecs", "updates"];
+  const keys = ["mode", "view", "showFmt", "showTree", "seasonDirs", "showDirs", "movieFmt", "movieTree", "movieDirs", "musicFmt", "musicTree", "movieSource", "ytQuality", "ytThumb", "ytSubs", "ytPause", "ytPauseSecs", "updates", "tidy"];
   const was = Object.fromEntries(keys.map((k) => [k, S[k]]));
   was.episodeSource = S.source;
   const again = () => { view = S.view || "all"; rows.length ? relook() : draw(); };
@@ -1463,6 +1570,7 @@ async function setMedia(list) {
   const clean = [...new Set(list)];
   if (sameList(clean, S.mediaFolders)) return;
   await save({ mediaFolders: clean });
+  checkLib();
   if (listing) { listing.owned = null; findOwned(); }
 }
 async function saveDupes(path) {
@@ -1470,10 +1578,18 @@ async function saveDupes(path) {
 }
 $("dupesForm").onsubmit = (e) => { e.preventDefault(); saveDupes($("dupesPath").value.trim()); };
 $("dupesPick").onclick = async () => { const p = await pickFolder("Choose a folder for duplicates", S.dupes || S.lastFolder); if (p) saveDupes(p); };
+$("tidy").onchange = async (e) => { await save({ tidy: e.target.checked }); replan(); };
+$("watch").onchange = async (e) => { try { await save({ watch: e.target.checked }); if (S.watch) checkLib(); else { lib = { state: "", found: null }; drawLib(); } } catch (x) { note("watchNote", x.message, true); } };
 $("mediaAdd").onclick = async () => { const p = await pickFolders("Choose your media folders. Hold Ctrl to pick several.", S.mediaFolders.at(-1) || S.lastFolder); if (p.length) setMedia([...S.mediaFolders, ...p]).catch((e) => note("setNote", e.message, true)); };
 $("mediaForm").onsubmit = (e) => { e.preventDefault(); const p = $("mediaPath").value.trim().replace(/^"|"$/g, ""); if (p) setMedia([...S.mediaFolders, p]).then(() => ($("mediaPath").value = "")).catch((x) => note("setNote", x.message, true)); };
+// Each folder is for shows, movies or both, which decides where a stray one goes.
+function kindOfFolder(p) {
+  const now = Object.entries(S.mediaKinds || {}).find(([k]) => k === p.replace(/(?<=.)[\\/]+$/, "").toLowerCase())?.[1] || "mixed";
+  const s = el("select", { "aria-label": `What ${base(p) || p} is for`, disabled: !S.tidy || !S.watch, onchange: async () => { await save({ mediaKinds: { [p]: s.value } }); replan(); } }, ...[["tv", "Shows"], ["movie", "Movies"], ["mixed", "Mixed"]].map(([v, t]) => el("option", { value: v, selected: v === now }, t)));
+  return s;
+}
 function drawMedia() {
-  $("media").replaceChildren(...(S.mediaFolders.length ? S.mediaFolders.map((p) => el("li", {}, el("span", {}, p), el("button", { type: "button", className: "link", onclick: () => setMedia(S.mediaFolders.filter((x) => x !== p)) }, "Remove"))) : [el("li", { className: "note" }, "None yet. Add the folders that hold your shows, such as your Plex TV folder.")]));
+  $("media").replaceChildren(...(S.mediaFolders.length ? S.mediaFolders.map((p) => el("li", {}, el("span", {}, p), kindOfFolder(p), el("button", { type: "button", className: "link", onclick: () => setMedia(S.mediaFolders.filter((x) => x !== p)) }, "Remove"))) : [el("li", { className: "note" }, "None yet. Add the folders that hold your shows, such as your Plex TV folder.")]));
 }
 
 // A key saves as soon as you leave its box.
@@ -1498,7 +1614,7 @@ $("setForm").onsubmit = async (e) => {
 function drawState() {
   $("dupesPath").value = S.dupes || "";
   view ||= S.view || "all";
-  drawMode(); drawFollows(); drawMedia();
+  drawMode(); drawFollows(); drawMedia(); drawLib();
   $("source").value = S.source; $("movieSource").value = S.movieSource;
   for (const s of document.querySelectorAll("[data-name]")) fillStyles(s, s.dataset.name);
   for (const [box, has] of [["tvdbKey", "hasTvdb"], ["tmdbKey", "hasTmdb"], ["omdbKey", "hasOmdb"], ["acoustidKey", "hasAcoustid"], ["anidbClient", "hasAnidb"], ["acoustidUser", "hasAcoustidUser"], ["tvdbPin", "hasTvdbPin"]]) $("setForm")[box].placeholder = S[has] ? "Saved. Type a new one to replace it" : box === "tvdbPin" ? "Only if your key came with one" : "Not set";
@@ -1553,6 +1669,7 @@ ev.onmessage = (m) => {
   if (kind === "rename" && doing) moveBar(data.done, data.total);
   if (kind === "now" && doing) $("workNow").textContent = data;
   if (kind === "step" && loads) loadSay($("loadText").textContent, `${data.say}, ${data.done.toLocaleString()} of ${data.total.toLocaleString()}`, data.done, data.total);
+  if (kind === "reading" && lib.state === "checking") { lib.read = data; if (!rows.length) drawLib(); }
   if (kind === "reading" && loads) $("loadSub").textContent = `${plural(data, "file")} so far`;
   if (kind === "update" && !getting) { $("update-bar").hidden = false; drawRelease(); }
   if (kind === "release") { S.newest = data; drawRelease(); }
@@ -1560,4 +1677,4 @@ ev.onmessage = (m) => {
   if (kind === "setup") note($("setup").hidden ? "updNote" : "setupNote", `${data.label}: ${data.pct}% (${data.step} of ${data.of})`);
   if (kind === "job") { jobs.set(data.id, data); drawJobs(); if (data.state === "done" && listing) { const l = [...listing.videos, ...listing.playlists.flatMap((p) => p.videos || [])].filter((x) => x.id === data.id); if (l.length) { l.forEach((v) => (v.have = true)); drawFound(); } } }
 };
-refresh().then(drawFound).catch((e) => note("scanNote", e.message, true));
+refresh().then(() => { drawFound(); checkLib(); }).catch((e) => note("scanNote", e.message, true));

@@ -30,6 +30,7 @@
     <button type="button" id="clear" hidden>Clear list</button>
   </form>
   <p id="scanNote" class="note" role="status"></p>
+  <div id="libNote" role="status" hidden></div>
   <div id="tools" hidden>
     <button type="button" id="foldersBtn" class="link" aria-expanded="false" aria-controls="folders"></button>
     <label>Episode names from <select id="source"><option value="auto">Automatic, best fit</option><option value="tvdb">TheTVDB</option><option value="tmdb">TheMovieDB</option><option value="tvmaze">TVmaze</option><option value="anidb">AniDB, anime only</option><option value="filebot">What FileBot saved in the files</option></select></label>
@@ -48,6 +49,7 @@
   <div id="empty" class="empty">
     <p class="big">Add folders to see their new names.</p>
     <p>Mix shows, movies and music if you like. In Browse, hold Ctrl to pick several folders at once. Spool reads the filenames, looks up each episode and shows you the result. Nothing changes until you press Rename.</p>
+    <section id="libCard" aria-label="Your library"></section>
   </div>
   <footer id="foot" hidden>
     <button type="button" class="fmt" aria-haspopup="dialog"><b>File and folder names</b><u>Change</u><span class="fmtLook"></span></button>
@@ -107,7 +109,11 @@
 <main id="settings" hidden>
   <h2>Settings</h2>
   <fieldset><legend>Your media folders</legend>
-    <p>Spool looks here to see which YouTube videos you already have. It only reads these folders.</p>
+    <p>The folders that hold your shows and movies, such as the ones Plex uses. Spool looks here to see which YouTube videos you already have, and can look for new files to rename.</p>
+    <label class="check"><input id="watch" type="checkbox"> Look for new files here when Spool opens</label>
+    <label class="check"><input id="tidy" type="checkbox"> Put everything where it belongs</label>
+    <p class="note">Loose episodes go into their show's season folder. A movie in a Shows folder goes to your Movies folder, and a show in a Movies folder goes to Shows. Nothing leaves a Mixed folder.</p>
+    <p id="watchNote" class="note" role="status"></p>
     <ul id="media"></ul>
     <form id="mediaForm" class="bar"><input id="mediaPath" aria-label="Media folder to add" spellcheck="false" autocomplete="off" placeholder="Paste a folder, such as \\server\TV"><button>Add</button><button type="button" id="mediaAdd">Browse</button></form>
   </fieldset>
