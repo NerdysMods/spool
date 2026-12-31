@@ -139,7 +139,7 @@ function lit(name) {
 
 $("addForm").onsubmit = (e) => { e.preventDefault(); add([$("path").value]); };
 $("browse").onclick = async () => { const p = await pickFolders("Choose folders to rename. Hold Ctrl to pick several.", S.lastFolder); if (p.length) add(p); };
-$("clear").onclick = () => { planNo++; openKey = ""; looseOpen = extrasOpen = false; rows = []; dirs = []; keep = {}; verdicts.clear(); offDirs.clear(); moved.clear(); found = {}; picks = {}; plans = {}; off.clear(); on.clear(); view = S.view || "all"; note("scanNote", ""); draw(); };
+$("clear").onclick = () => { planNo++; openKey = ""; looseOpen = extrasOpen = false; held = []; drawHeld(); rows = []; dirs = []; keep = {}; verdicts.clear(); offDirs.clear(); moved.clear(); found = {}; picks = {}; plans = {}; off.clear(); on.clear(); view = S.view || "all"; note("scanNote", ""); draw(); };
 
 async function add(paths) {
   if (!paths[0]?.trim()) return note("scanNote", "Paste a folder, or press Browse to find one.", true);
@@ -153,10 +153,12 @@ async function add(paths) {
       // Files that came along with a new one are now here in their own right.
       for (const x of r.items) { const h = have.get(x.path); if (h?.old) { h.old = false; off.delete(h.path); } }
       rows.push(...fresh);
+      setHeld(paths, r.held);
       if (r.items.length) $("path").value = "";
       draw();
       const read = `Read ${plural(r.items.length, "file")} in ${secs(r.ms)}.`;
       if (r.failed.length) note("scanNote", `${read} Couldn't open: ${r.failed.join("; ")}`, true);
+      else if (!r.items.length && r.held?.length) return;
       else if (!r.items.length) return note("scanNote", "No video, subtitle or music files there.", true);
       const t = performance.now();
       const errors = await lookupAll(fresh);
@@ -165,6 +167,27 @@ async function add(paths) {
       else if (!r.failed.length) { readTook = `${read} Lookups took ${secs(performance.now() - t)}.`; note("scanNote", ""); drawFolders(); }
     } catch (e) { note("scanNote", e.message, true); }
   }));
+}
+
+// Files that are still downloading stay off the list, and nothing around them is renamed.
+let held = [], heldFrom = null; // heldFrom is what was added when they were found
+function setHeld(from, list) {
+  const now = new Set(rows.map((r) => r.path));
+  held = [...held.filter((h) => !now.has(h.path) && !(list || []).some((x) => x.path === h.path) && !from?.some((p) => within(h.path, p))), ...(list || [])];
+  if (list?.length) heldFrom = from;
+  drawHeld();
+}
+function drawHeld() {
+  const n = held.length, one = n === 1;
+  $("heldNote").hidden = !n;
+  if (!n) return;
+  const names = el("ul", { hidden: n > 5 }, ...held.slice(0, 100).map((h) => el("li", { title: h.path }, h.name, el("span", { className: "why" }, h.why))), n > 100 ? el("li", {}, `and ${plural(n - 100, "more")}`) : null);
+  const show = n > 5 && el("button", { type: "button", className: "link flush", "aria-expanded": "false", onclick: () => { names.hidden = !names.hidden; show.setAttribute("aria-expanded", String(!names.hidden)); show.textContent = names.hidden ? "Show which" : "Hide"; } }, "Show which");
+  $("heldNote").replaceChildren(...[el("span", {}, el("b", {}, `${plural(n, "file")} still downloading.`), ` Spool will leave ${one ? "it" : "them"} alone until ${one ? "it's" : "they're"} done.`), show,
+    el("button", { type: "button", className: "link flush", onclick: async () => {
+      const from = heldFrom, paths = held.map((h) => h.path);
+      try { await call("finished", { paths }); held = []; drawHeld(); from ? add(from) : checkLib(); } catch (e) { toast(e.message); }
+    } }, one ? "Add it anyway" : "Add them anyway"), names].filter(Boolean));
 }
 
 /* The library: folders that are checked for new files when Spool opens */
@@ -185,6 +208,7 @@ async function checkLib() {
     libPause = r.wait ? Math.min((libPause || 65e3) * 2, 18e5) : 0;
     if (r.wait) libAgain = setTimeout(checkLib, libPause);
     lib = { state: "done", found: r };
+    if (rows.length || r.new) setHeld(S.mediaFolders, r.held), heldFrom = null;
   } catch (e) { lib = { state: "failed", found: null, why: e.message }; }
   if (!S.watch) lib = { state: "", found: null };
   // With nothing else going on, the new files go straight on the list.
@@ -222,7 +246,7 @@ async function skipNew() {
 function settleOld() {
   const isNew = new Set(rows.filter((r) => r.new).map((r) => r.path));
   for (const r of rows) if (r.old && isNew.has(plans[r.path]?.rival)) off.delete(r.path);
-  dirs = dirs.filter((d) => rows.some((r) => !r.old && (within(r.path, d.from) || within(plans[r.path]?.to || "", d.from))));
+  dirs = dirs.filter((d) => !held.some((h) => within(h.path, d.from)) && rows.some((r) => !r.old && (within(r.path, d.from) || within(plans[r.path]?.to || "", d.from))));
   const right = rows.filter((r) => r.new && !r.noted && plans[r.path]?.status === "same");
   right.forEach((r) => (r.noted = true));
   if (right.length) call("seen", { paths: right.map((r) => r.path) }).catch(() => {});
@@ -242,7 +266,7 @@ async function attach() {
 }
 function drawLib() {
   const f = lib.found, say = (...x) => el("p", {}, ...x), link = (t, onclick) => el("button", { type: "button", className: "link flush", onclick }, t), btn = (t, onclick, main) => el("button", { type: "button", className: main ? "main" : "", onclick }, t);
-  const names = S.mediaFolders?.map((p) => base(p) || p).join(", "), waiting = f?.wait ? ` ${plural(f.wait, "file")} just arrived and will show up here in a few minutes.` : "";
+  const names = S.mediaFolders?.map((p) => base(p) || p).join(", "), waiting = f?.wait ? ` ${plural(f.wait, "file")} ${f.wait === 1 ? "is" : "are"} still downloading. Spool will add ${f.wait === 1 ? "it" : "them"} when ${f.wait === 1 ? "it's" : "they're"} done.` : "", took = f?.ms ? ` It took ${secs(f.ms)}.` : "";
   const shut = f?.failed.length ? `Couldn't open ${f.failed.join("; ")}. Its drive or computer may be off.` : "";
   const here = libNew().length, n = rows.length ? (f?.new || 0) + here : 0;
   $("libNote").hidden = !n && !(rows.length && shut);
@@ -255,7 +279,7 @@ function drawLib() {
     else if (lib.state === "failed") card.push(say(el("span", { className: "bad" }, lib.why)), btn("Check again", checkLib));
     else if (f) {
       if (shut) card.push(say(el("span", { className: "bad" }, shut)));
-      card.push(say(f.first ? `${plural(f.first, "file")} attached and counted as done. From now on, only files added after this show up here.` : f.new ? `${plural(f.new, "new file")}.` : shut && !f.files ? "" : el("span", { className: "good" }, `✓ Nothing new in ${plural(f.files, "file")}.`), waiting));
+      card.push(say(f.first ? `${plural(f.first, "file")} attached and counted as done. From now on, only files added after this show up here.` : f.new ? `${plural(f.new, "new file")}.` : shut && !f.files ? "" : el("span", { className: "good" }, `✓ Nothing new in ${plural(f.files, "file")}.`), waiting, f.first || f.new ? "" : took));
       if (f.new) card.push(el("p", { className: "acts" }, btn("Add to the list", takeNew, true)));
       card.push(say("Organize goes through everything you have, and lists what has the wrong name or is in the wrong folder. Then one click fixes it all."),
         el("p", { className: "acts" }, btn("Organize my library", organize, !f.new), link("Check for new files", checkLib), link("Change folders", () => show("settings"))));
@@ -976,7 +1000,7 @@ async function renameNow(list, dirs) {
       moved.set(r.path, r); on.delete(r.path);
       return m.aside ? [] : [{ ...at(r, m.to), did: true }];
     });
-    rows.forEach((r) => (r.error = bad[r.path] ? "Not renamed: " + bad[r.path] : ""));
+    rows.forEach((r) => (r.error = !bad[r.path] ? "" : /^in use/.test(bad[r.path]) ? `I${bad[r.path].slice(1)}. Try again once it's closed.` : "Not renamed: " + bad[r.path]));
     note("scanNote", ok < b.moves.length ? `${plural(b.moves.length - ok, "file")} couldn't be renamed. The reason is next to each one.` : "", ok < b.moves.length);
     const went = (b.folders || []).filter((f) => !f.error), stuck = (b.folders || []).filter((f) => f.error);
     goAlong(went);

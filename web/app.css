@@ -289,3 +289,11 @@ button.fmt u{color:var(--amber);text-underline-offset:3px}
 #libNote{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px;padding:10px 14px;border-left:3px solid var(--amber);background:var(--raise);overflow-wrap:anywhere}
 #libNote[hidden]{display:none}
 #libNote span{margin-right:auto}
+#heldNote{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin-bottom:10px;padding:10px 14px;border-left:3px solid var(--line);background:var(--raise);color:var(--soft);font-size:15px}
+#heldNote[hidden]{display:none}
+#heldNote b{color:var(--text)}
+#heldNote>span{margin-right:auto}
+#heldNote ul{flex-basis:100%;list-style:none;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+#heldNote ul[hidden]{display:none}
+#heldNote li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:5px 0;border-top:1px solid var(--line);color:var(--text)}
+#heldNote .why{color:var(--amber);font-size:14px}
