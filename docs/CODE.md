@@ -11,6 +11,7 @@
 - `library.go` finds what is new in the media folders since the last look.
 - `across.go` moves movies and shows that are in each other's library.
 - `file.go` puts loose episodes in their show's season folder.
+- `finished.go` spots files that are still downloading.
 - `folders.go` renames season folders to match the episodes inside.
 - `nested.go` renames shows' own folders, and fixes a show folder inside another of the same name.
 - `movies.go` gives movies a folder each and reads their quality.
