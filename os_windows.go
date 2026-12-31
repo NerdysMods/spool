@@ -46,7 +46,7 @@ func renameNoReplace(from, to string) error {
 		case 17:
 			return errDevice
 		case 32:
-			return &os.PathError{Op: "rename", Path: from, Err: errStr("the file is open in another program")}
+			return &os.PathError{Op: "rename", Path: from, Err: errStr("in use by another program, so it can't be renamed right now")}
 		}
 		return e
 	}

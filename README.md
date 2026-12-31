@@ -52,10 +52,18 @@ An episode outside its show's folder moves into the right season, with its subti
 </details>
 
 <details>
+<summary><b>Files still downloading are left alone</b></summary>
+
+Spool leaves a file alone if it's still being written, has a download program's `.part` file beside it, or has parts missing. The rest of the same download waits too. Each video from the last month gets one quick look inside, and Spool remembers the good ones, so opening it stays fast. A file that's done but open in another program says that instead.
+
+![Two files left off the list, one still downloading and one with parts missing](docs/downloading.png)
+
+</details>
+
+<details>
 <summary><b>What counts as new</b></summary>
 
 - Spool knows a file by its size and date, so renaming or moving it doesn't make it new.
-- A file that's still being written waits until it's finished.
 - Skip the ones you don't want to rename, and they won't come up again.
 
 </details>

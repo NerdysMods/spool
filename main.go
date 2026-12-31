@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "2.1"
+const version = "2.1.1"
 
 //go:embed web
 var webFS embed.FS
@@ -113,14 +113,19 @@ var routes = map[string]api{
 		items, failed := scan(q.Paths)
 		markExtras(items)
 		movieCaptions(items)
+		items, held := holdBack(items, 3*time.Second)
 		if len(items) > 0 && len(q.Paths) > 0 {
 			editSettings(func(s *Settings) {
 				s.LastFolder = filepath.Dir(filepath.Clean(strings.Trim(strings.TrimSpace(q.Paths[0]), `"`)))
 			})
 		}
-		return map[string]any{"items": items, "failed": failed, "ms": time.Since(start).Milliseconds()}, nil
+		return map[string]any{"items": items, "held": held, "failed": failed, "ms": time.Since(start).Milliseconds()}, nil
 	}),
 	"library": on(func(_ context.Context, _ none) (any, error) { return checkLibrary() }),
+	"finished": on(func(_ context.Context, q struct{ Paths []string }) (any, error) {
+		sayOK(q.Paths)
+		return nil, nil
+	}),
 	"seen": on(func(_ context.Context, q struct {
 		Paths []string
 		Undo  bool

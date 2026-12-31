@@ -25,15 +25,15 @@ type library struct {
 type Check struct {
 	Files  int      `json:"files"`
 	New    int      `json:"new"`
-	First  int      `json:"first"`  // files in folders attached just now
-	Wait   int      `json:"wait"`   // new, but may still be copying
+	First  int      `json:"first"` // files in folders attached just now
+	Wait   int      `json:"wait"`  // new, but still downloading
+	Held   []Held   `json:"held"`
+	Millis int64    `json:"ms"`
 	Items  []Item   `json:"items"`  // the new files, with the rest of their shows
 	Failed []string `json:"failed"` // folders that couldn't be opened
 }
 
 var libMu sync.Mutex
-
-const settleTime = 2 * time.Minute
 
 func libraryFile() string { return filepath.Join(dataDir, "library.json") }
 
@@ -77,7 +77,8 @@ func loadLibrary() (l library, err error) {
 func checkLibrary() (Check, error) {
 	libMu.Lock()
 	defer libMu.Unlock()
-	c := Check{Items: []Item{}, Failed: []string{}}
+	start := time.Now()
+	c := Check{Items: []Item{}, Failed: []string{}, Held: []Held{}}
 	lib, err := loadLibrary()
 	if err != nil {
 		return c, fmt.Errorf("Couldn't read which files are done: %s", plain(err))
@@ -101,7 +102,7 @@ func checkLibrary() (Check, error) {
 	for _, k := range lib.Seen {
 		known[k] = true
 	}
-	here, fresh, wait := map[string]bool{}, []int{}, map[int]bool{}
+	here, fresh := map[string]bool{}, []int{}
 	for i, it := range items {
 		k := fileKey(it.Name, it.Size, it.mod)
 		here[k] = true
@@ -112,13 +113,25 @@ func checkLibrary() (Check, error) {
 			c.First++
 		case under(it.Path, lib.Shut), it.Kind == "extra": // extras keep their names
 			known[k] = true
-		case time.Since(time.Unix(0, it.mod)).Abs() < settleTime:
-			c.Wait++
-			wait[i] = true
 		default:
 			fresh = append(fresh, i)
 		}
 	}
+	// Of the new ones, those still downloading wait for a later look.
+	some := []Item{}
+	for _, i := range fresh {
+		some = append(some, items[i])
+	}
+	some, c.Held = holdBack(some, 0)
+	c.Wait = len(c.Held)
+	ready, wait := map[string]bool{}, map[int]bool{}
+	for _, it := range some {
+		ready[it.Path] = true
+	}
+	fresh = slices.DeleteFunc(fresh, func(i int) bool {
+		wait[i] = !ready[items[i].Path]
+		return wait[i]
+	})
 	c.New = len(fresh)
 	c.Items = append(c.Items, withShows(items, fresh, wait)...)
 	// What was shut when its folder was attached counts as done once it opens.
@@ -143,6 +156,7 @@ func checkLibrary() (Check, error) {
 		}
 	}
 	slices.Sort(next.Seen)
+	c.Millis = time.Since(start).Milliseconds()
 	return c, writeJSON(libraryFile(), next)
 }
 

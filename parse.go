@@ -34,6 +34,7 @@ type Item struct {
 	New    bool   `json:"new,omitempty"` // for the library check, a file that wasn't there before
 	Old    bool   `json:"old,omitempty"` // and one that only came along with its show
 	mod    int64
+	part   bool // a download program is still writing it
 }
 
 var videoExt = set("mkv mp4 avi m4v mov wmv ts m2ts mpg mpeg webm flv ogm divx vob")

@@ -141,7 +141,7 @@ func moveFolders(fs []Move, step func()) {
 		}
 		if err != nil {
 			f.Error = plain(err)
-			if errors.Is(err, os.ErrPermission) || strings.Contains(f.Error, "open in another program") {
+			if errors.Is(err, os.ErrPermission) || strings.Contains(f.Error, "in use by another program") {
 				f.Error = "something is using this folder. Close any window or video that has it open, then try again"
 			}
 		}

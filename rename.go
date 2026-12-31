@@ -34,7 +34,7 @@ func scan(paths []string) (items []Item, failed []string) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	last := time.Now()
-	add := func(root, dir, name string, size, mod int64) {
+	add := func(root, dir, name string, size, mod int64, part bool) {
 		var it Item
 		switch {
 		case isAudio(name):
@@ -46,7 +46,7 @@ func scan(paths []string) (items []Item, failed []string) {
 		default:
 			return
 		}
-		it.Path, it.Dir, it.Size, it.Root, it.mod = filepath.Join(dir, name), dir, size, root, mod
+		it.Path, it.Dir, it.Size, it.Root, it.mod, it.part = filepath.Join(dir, name), dir, size, root, mod, part
 		mu.Lock()
 		items = append(items, it)
 		if time.Since(last) > 150*time.Millisecond {
@@ -68,6 +68,12 @@ func scan(paths []string) (items []Item, failed []string) {
 		}
 		// Music next to videos is a theme song or an extra that belongs to them.
 		video := slices.ContainsFunc(list, func(e os.DirEntry) bool { return isMedia(e.Name()) })
+		going, unpack := map[string]bool{}, reUnpack.MatchString(filepath.Base(dir))
+		for _, e := range list {
+			if m := reGoing.FindStringIndex(e.Name()); m != nil && !e.IsDir() {
+				going[strings.ToLower(e.Name()[:m[0]])] = true
+			}
+		}
 		for _, e := range list {
 			n := e.Name()
 			if video && isAudio(n) {
@@ -83,7 +89,7 @@ func scan(paths []string) (items []Item, failed []string) {
 				if fi, err := e.Info(); err == nil {
 					size, mod = fi.Size(), fi.ModTime().UnixNano()
 				}
-				add(root, dir, n, size, mod)
+				add(root, dir, n, size, mod, unpack || going[strings.ToLower(n)])
 			}
 		}
 	}
@@ -97,7 +103,7 @@ func scan(paths []string) (items []Item, failed []string) {
 			wg.Add(1)
 			go walk(p, p)
 		default:
-			add(p, filepath.Dir(p), filepath.Base(p), fi.Size(), fi.ModTime().UnixNano())
+			add(p, filepath.Dir(p), filepath.Base(p), fi.Size(), fi.ModTime().UnixNano(), false)
 		}
 	}
 	wg.Wait()
