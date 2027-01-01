@@ -244,9 +244,10 @@ async function skipNew() {
 // settleOld runs when names have been worked out. Files that came along with a new one stay
 // as they are, unless the new one is a second copy of them.
 function settleOld() {
+  relist();
   const isNew = new Set(rows.filter((r) => r.new).map((r) => r.path));
   for (const r of rows) if (r.old && isNew.has(plans[r.path]?.rival)) off.delete(r.path);
-  dirs = dirs.filter((d) => !held.some((h) => within(h.path, d.from)) && rows.some((r) => !r.old && (within(r.path, d.from) || within(plans[r.path]?.to || "", d.from))));
+  dirs = foldersOf(rows.filter((r) => !r.old), dirs).filter((d) => !held.some((h) => within(h.path, d.from)));
   const right = rows.filter((r) => r.new && !r.noted && plans[r.path]?.status === "same");
   right.forEach((r) => (r.noted = true));
   if (right.length) call("seen", { paths: right.map((r) => r.path) }).catch(() => {});
@@ -355,13 +356,44 @@ async function usePlaylists(group, show, link) {
 let dirs = [];
 const offDirs = new Set();
 // Only folders with something still on the list, so clearing or removing files takes them off too.
-const liveDirs = () => (S.mode === "folders" ? [] : dirs.filter((d) => rows.some((r) => within(r.path, d.from) || within(plans[r.path]?.to || "", d.from))));
+const liveDirs = () => (S.mode === "folders" ? [] : dirs.filter((d) => look().under.has(d.from)));
+// look is an index of the list, made once and used for everything that's drawn in one go. With
+// a whole library on the list, going through every file for each row would freeze the window.
+let looked = null;
+const relist = () => { looked = null; };
+function look() {
+  if (looked) return looked;
+  const under = new Map(), films = new Map(); // each folder and the first file in it, and each movie's files
+  for (const r of rows) {
+    const to = plans[r.path]?.to;
+    climb(r.dir, under, r);
+    if (to) climb(dirOf(to), under, r);
+    if (r.kind === "movie") films.has(r.group) ? films.get(r.group).push(r) : films.set(r.group, [r]);
+  }
+  queueMicrotask(relist);
+  return (looked = { under, films });
+}
+// climb notes a folder and all the ones around it, up to one that's been noted already.
+function climb(dir, seen, what) {
+  for (let d = dir; d && !seen.has(d); d = dirOf(d)) {
+    seen.set(d, what);
+    if (dirOf(d) === d) break;
+  }
+}
+// foldersOf picks the folders that have any of these files in them.
+function foldersOf(list, from) {
+  if (!from.length || !list.length) return [];
+  const seen = new Map();
+  for (const r of list) { climb(r.dir, seen, 1); const to = plans[r.path]?.to; if (to) climb(dirOf(to), seen, 1); }
+  return from.filter((d) => seen.has(d.from));
+}
 const chosenDirs = () => liveDirs().filter((d) => d.to && !offDirs.has(d.from));
 const within = (p, dir) => p === dir || (p.startsWith(dir) && /[\\/]/.test(p[dir.length]));
 // goAlong updates the list after folders were renamed, so its files are still found.
 const at = (r, path) => ({ ...r, path, dir: path.replace(/[\\/][^\\/]*$/, ""), name: base(path) });
 const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, "");
 function goAlong(done) {
+  relist();
   for (const d of done) {
     const down = d.names && dirOf(d.to) === d.from; // an undo put these back in the inner folder
     const on2 = (p) => (down ? (d.names.some((n) => within(p, join(d.from, n))) ? d.to + p.slice(d.from.length) : p) : within(p, d.from) ? d.to + p.slice(d.from.length) : p);
@@ -650,6 +682,7 @@ async function relook() {
 }
 
 function draw() {
+  relist();
   findHomes();
   drawLib();
   $("empty").hidden = rows.length > 0;
@@ -750,7 +783,9 @@ function extrasOf(list) {
     ...(extrasOpen ? byFolder(list, (r) => inside(r).join(" \\ ") || "In the show's folder").flatMap(folderRows) : []));
 }
 function drawFolded(order) {
-  const live = liveDirs(), own = new Map(live.map((d) => { const r = rows.find((x) => (x.kind === "show" || x.kind === "movie") && (within(x.path, d.from) || within(plans[x.path]?.to || "", d.from))); return [d, r && keyOf(r)]; }));
+  const live = liveDirs(), holds = new Map();
+  for (const x of rows) if (x.kind === "show" || x.kind === "movie") { climb(x.dir, holds, x); const to = plans[x.path]?.to; if (to) climb(dirOf(to), holds, x); }
+  const own = new Map(live.map((d) => { const r = holds.get(d.from); return [d, r && keyOf(r)]; }));
   const state = tally(keyOf, (d, k) => own.get(d) === k);
   // A show folds up when it's finished, and can still be opened again.
   if (state.get(openKey)?.done && !wasDone.has(openKey)) openKey = "";
@@ -901,17 +936,21 @@ async function nameByHand(r, name, line) {
 const filesOf = (list) => list.reduce((a, r) => a + 1 + (plans[r.path].with?.length || 0) + (plans[r.path].first?.length || 0), 0);
 const sayMoves = (n, f) => [n && plural(n, "file"), f && plural(f, "folder")].filter(Boolean).join(" and ");
 // Season folders that hold these files, now or once they've moved.
-const dirsFor = (list, live = chosenDirs()) => live.filter((d) => list.some((r) => within(r.path, d.from) || within(plans[r.path]?.to || "", d.from)));
+const dirsFor = (list, live = chosenDirs()) => foldersOf(list, live);
 // filmOf gives a movie's button everything that belongs to it, such as its captions. Only
 // the first row that will be renamed gets the button, and a video comes before captions.
 const captions = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup)$/i;
 function filmOf(r) {
-  const all = rows.filter((x) => x.kind === "movie" && x.group === r.group), go = all.filter((x) => ticked(x) && inView(x));
+  const all = look().films.get(r.group) || [], go = all.filter((x) => ticked(x) && inView(x));
   return r === (go.find((x) => !captions.test(x.ext)) || go[0]) ? all : [];
 }
 // onItsOwn lists what can be renamed on its own: each show, each movie, and the music together.
 const jobOf = (r) => (r.kind === "show" ? "show " + r.group : r.kind === "movie" ? "movie " + r.group : r.kind === "extra" ? "show " + keyOf(r) : r.kind);
-const onItsOwn = (live) => new Set(rows.filter((r) => ticked(r) || live.some((d) => within(r.path, d.from))).map(jobOf));
+function onItsOwn(live) {
+  const from = new Set(live.map((d) => d.from)), known = new Map();
+  const inOne = (dir) => { if (!known.has(dir)) { const up = dirOf(dir); known.set(dir, from.has(dir) || (up !== dir && inOne(up))); } return known.get(dir); };
+  return new Set(rows.filter((r) => ticked(r) || (from.size && inOne(r.dir))).map(jobOf));
+}
 // solo makes a button that renames one show, movie or folder and leaves the rest alone.
 // It hides when it would do the same as the big button.
 let solos = [], several = false;
@@ -927,6 +966,7 @@ function solo(of, className, short) {
   return b;
 }
 function count() {
+  relist();
   const live = chosenDirs(), n = filesOf(chosen()), f = live.length;
   several = onItsOwn(live).size > 1;
   $("go").textContent = n || f ? `Rename ${several ? "all " : ""}${sayMoves(n, f)}` : "Nothing to rename";
